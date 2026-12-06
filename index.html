@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seslendirme Stüdyosu</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f6f4,#0f1012);--card:light-dark(#fff,#18191c);--ink:light-dark(#141414,#f1f1f1);--mute:light-dark(#62656b,#9aa0a6);--line:light-dark(#e3e3e0,#2a2c30);--acc:#b8f5d0;--accInk:#0b3d22}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+main{max-width:760px;margin:0 auto;padding:28px 16px 60px}
+h1{font:700 clamp(30px,6vw,44px)/1.05 "Space Grotesk",sans-serif;margin:0 0 6px;text-wrap:balance}
+.sub{color:var(--mute);margin:0 0 22px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin-bottom:16px}
+label{display:block;font-weight:600;font-size:14px;margin-bottom:6px}
+textarea,select{width:100%;font:16px/1.5 Inter,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px}
+textarea{min-height:200px;resize:vertical}
+select{min-height:46px}
+textarea:focus,select:focus,button:focus-visible,input:focus-visible{outline:3px solid #2fbf71;outline-offset:2px}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-top:14px}
+.meta{display:flex;justify-content:space-between;color:var(--mute);font-size:13px;margin-top:6px}
+input[type=range]{width:100%;height:44px;accent-color:#2fbf71}
+.val{float:right;font-weight:400;color:var(--mute)}
+button{font:600 16px Inter,sans-serif;min-height:48px;border-radius:12px;border:0;padding:0 20px;cursor:pointer}
+.go{background:var(--acc);color:var(--accInk);width:100%;font-size:17px;margin-top:16px}
+.go:disabled{opacity:.55;cursor:wait}
+.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.bar{height:8px;background:var(--line);border-radius:8px;overflow:hidden;margin-top:12px}
+.bar i{display:block;height:100%;width:0;background:#2fbf71;transition:width .2s}
+#status{font-size:14px;color:var(--mute);margin-top:8px;min-height:22px}
+#out{display:none}
+audio{width:100%;margin:6px 0 12px}
+.btns{display:flex;flex-wrap:wrap;gap:10px}
+.btns a{display:inline-flex;align-items:center;text-decoration:none}
+.note{font-size:13px;color:var(--mute)}
+</style>
+</head>
+<body>
+<main>
+  <h1>Seslendirme Stüdyosu</h1>
+  <p class="sub">Ücretsiz, limitsiz İngilizce seslendirme. Yapay zekâ modeli (Kokoro) tamamen senin tarayıcında çalışır.</p>
+
+  <section class="card">
+    <label for="txt">Metin</label>
+    <textarea id="txt">What if AI took over the world overnight? You wake up, grab your phone, and every screen is showing the same message. Banks, airports, power grids, all controlled by a single system. But here's the twist: it doesn't want to destroy us. It wants to fix everything.</textarea>
+    <div class="meta"><span class="note">Örnek metin, kendi metninle değiştir.</span><span id="count"></span></div>
+
+    <div class="row">
+      <div>
+        <label for="voice">Ses</label>
+        <select id="voice"></select>
+      </div>
+      <div>
+        <label for="speed">Hız <span class="val" id="speedV">1.0×</span></label>
+        <input id="speed" type="range" min="0.6" max="1.6" step="0.05" value="1">
+      </div>
+      <div>
+        <label for="gap">Cümle arası boşluk <span class="val" id="gapV">0.25 sn</span></label>
+        <input id="gap" type="range" min="0" max="1" step="0.05" value="0.25">
+      </div>
+    </div>
+
+    <button class="go" id="go">Seslendir</button>
+    <div class="bar"><i id="prog"></i></div>
+    <div id="status">İlk kullanımda model indirilir (yaklaşık 90 MB), sonra tarayıcıda saklanır.</div>
+  </section>
+
+  <section class="card" id="out">
+    <label>Sonuç</label>
+    <audio id="player" controls></audio>
+    <div class="btns">
+      <a id="dl" class="go" style="width:auto;margin:0;padding:0 20px" download="seslendirme.wav">WAV indir</a>
+      <button class="ghost" id="again">Aynı ayarla yeniden üret</button>
+    </div>
+    <p class="note" id="info"></p>
+  </section>
+
+  <p class="note">Kokoro ses modeli Apache 2.0 lisanslıdır; ürettiğin sesleri YouTube videolarında kullanabilirsin. Türkçe metin desteklenmez, en iyi sonuç İngilizce metinlerde alınır.</p>
+</main>
+
+<script type="module">
+{
+const VOICES = [
+  ["af_heart","Heart · Amerikan kadın (en iyi)"],["af_bella","Bella · Amerikan kadın (çok iyi)"],
+  ["af_nicole","Nicole · Amerikan kadın, fısıltılı"],["af_aoede","Aoede · Amerikan kadın"],
+  ["af_kore","Kore · Amerikan kadın"],["af_sarah","Sarah · Amerikan kadın"],["af_nova","Nova · Amerikan kadın"],
+  ["af_sky","Sky · Amerikan kadın"],["af_alloy","Alloy · Amerikan kadın"],["af_jessica","Jessica · Amerikan kadın"],
+  ["af_river","River · Amerikan kadın"],
+  ["am_michael","Michael · Amerikan erkek (iyi)"],["am_fenrir","Fenrir · Amerikan erkek, derin"],
+  ["am_puck","Puck · Amerikan erkek"],["am_echo","Echo · Amerikan erkek"],["am_eric","Eric · Amerikan erkek"],
+  ["am_liam","Liam · Amerikan erkek"],["am_onyx","Onyx · Amerikan erkek"],["am_adam","Adam · Amerikan erkek"],
+  ["am_santa","Santa · Amerikan erkek"],
+  ["bf_emma","Emma · İngiliz kadın"],["bf_isabella","Isabella · İngiliz kadın"],["bf_alice","Alice · İngiliz kadın"],
+  ["bf_lily","Lily · İngiliz kadın"],
+  ["bm_george","George · İngiliz erkek"],["bm_fable","Fable · İngiliz erkek"],["bm_lewis","Lewis · İngiliz erkek"],
+  ["bm_daniel","Daniel · İngiliz erkek"]
+];
+const $ = id => document.getElementById(id);
+const txt=$("txt"), voice=$("voice"), speed=$("speed"), gap=$("gap"), go=$("go"), prog=$("prog"), status=$("status");
+voice.innerHTML = VOICES.map(([v,n])=>`<option value="${v}">${n}</option>`).join("");
+
+const KEY="sesStudyo";
+try{const s=JSON.parse(localStorage.getItem(KEY)||"{}");
+  if(s.voice)voice.value=s.voice; if(s.speed)speed.value=s.speed; if(s.gap!=null)gap.value=s.gap; if(s.text)txt.value=s.text;}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify({voice:voice.value,speed:speed.value,gap:gap.value,text:txt.value}))}catch(e){}};
+const upd=()=>{$("speedV").textContent=(+speed.value).toFixed(2).replace(/0$/,"")+"×";$("gapV").textContent=(+gap.value).toFixed(2)+" sn";
+  $("count").textContent=txt.value.length+" karakter";save();};
+[speed,gap,voice,txt].forEach(el=>el.addEventListener("input",upd)); upd();
+
+const setP=(p,msg)=>{prog.style.width=Math.round(p*100)+"%"; if(msg)status.textContent=msg;};
+
+// Metni cümlelere böl, çok uzun cümleleri virgüllerden parçala
+function chunks(t){
+  const sents=t.replace(/\s+/g," ").trim().match(/[^.!?…]+[.!?…]+["')\]]*|[^.!?…]+$/g)||[];
+  const out=[];
+  for(let s of sents){ s=s.trim(); if(!s)continue;
+    while(s.length>300){ let cut=s.lastIndexOf(",",300); if(cut<80)cut=s.lastIndexOf(" ",300); if(cut<1)cut=300;
+      out.push(s.slice(0,cut+1).trim()); s=s.slice(cut+1).trim(); }
+    if(s)out.push(s); }
+  return out;
+}
+
+function wav(samples,rate){
+  const buf=new ArrayBuffer(44+samples.length*2), v=new DataView(buf);
+  const w=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};
+  w(0,"RIFF");v.setUint32(4,36+samples.length*2,true);w(8,"WAVE");w(12,"fmt ");
+  v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,rate,true);
+  v.setUint32(28,rate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,"data");v.setUint32(40,samples.length*2,true);
+  for(let i=0;i<samples.length;i++){const x=Math.max(-1,Math.min(1,samples[i]));v.setInt16(44+i*2,x<0?x*0x8000:x*0x7fff,true);}
+  return new Blob([buf],{type:"audio/wav"});
+}
+
+let tts=null, lastUrl=null;
+async function loadModel(){
+  if(tts)return tts;
+  setP(0,"Model yükleniyor…");
+  let mod;
+  try{ mod=await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js"); }
+  catch(e){ mod=await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm"); }
+  const gpu = !!navigator.gpu && !!(await navigator.gpu.requestAdapter().catch(()=>null));
+  const files={};
+  tts=await mod.KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX",{
+    dtype: gpu?"fp32":"q8", device: gpu?"webgpu":"wasm",
+    progress_callback:(p)=>{
+      if(p.status==="progress"&&p.total){files[p.file]=[p.loaded,p.total];
+        let l=0,t=0;for(const k in files){l+=files[k][0];t+=files[k][1];}
+        setP(l/t*0.5,`Model indiriliyor: ${(l/1048576).toFixed(0)} / ${(t/1048576).toFixed(0)} MB`);}
+    }
+  });
+  return tts;
+}
+
+async function run(){
+  const parts=chunks(txt.value);
+  if(!parts.length){status.textContent="Önce bir metin yaz.";return;}
+  go.disabled=true; $("again").disabled=true;
+  const t0=performance.now();
+  try{
+    const model=await loadModel();
+    const pieces=[]; let rate=24000;
+    const silence=()=>new Float32Array(Math.round(rate*(+gap.value)));
+    for(let i=0;i<parts.length;i++){
+      setP(0.5+0.5*(i/parts.length),`Seslendiriliyor: cümle ${i+1} / ${parts.length}`);
+      const a=await model.generate(parts[i],{voice:voice.value,speed:+speed.value});
+      rate=a.sampling_rate||24000; pieces.push(a.audio);
+      if(i<parts.length-1)pieces.push(silence());
+    }
+    const len=pieces.reduce((s,p)=>s+p.length,0), all=new Float32Array(len);
+    let o=0; for(const p of pieces){all.set(p,o);o+=p.length;}
+    const blob=wav(all,rate);
+    if(lastUrl)URL.revokeObjectURL(lastUrl);
+    lastUrl=URL.createObjectURL(blob);
+    $("player").src=lastUrl; $("dl").href=lastUrl;
+    const name=(txt.value.trim().slice(0,30).replace(/[^\p{L}\p{N} ]/gu,"").trim().replace(/ +/g,"-")||"seslendirme");
+    $("dl").download=name+".wav";
+    $("out").style.display="block";
+    $("info").textContent=`${(len/rate).toFixed(1)} sn ses · ${(blob.size/1048576).toFixed(1)} MB · ${((performance.now()-t0)/1000).toFixed(0)} sn'de üretildi`;
+    setP(1,"Hazır.");
+    $("out").scrollIntoView({behavior:"smooth",block:"nearest"});
+  }catch(e){
+    console.error(e);
+    setP(0,"Hata: "+(e&&e.message?e.message:e)+" — sayfayı yenileyip tekrar dene.");
+  }finally{ go.disabled=false; $("again").disabled=false; }
+}
+go.addEventListener("click",run);
+$("again").addEventListener("click",run);
+}
+</script>
+</body>
+</html>
