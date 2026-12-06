@@ -2,7 +2,7 @@
 
 Free, unlimited English text-to-speech in the browser. 100 voices (28 original Kokoro voices + 72 blends), voice previews, a voice mixer, pause markers like `[pause 1]`, and WAV download.
 
-Live: https://voxover.pages.dev/
+Live: https://voice-studio.slhxbl.workers.dev/
 
 - `index.html` – the website
 - `app.js` – studio, voice library, mixer, WAV export

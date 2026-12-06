@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://voxover.pages.dev/sitemap.xml
+Sitemap: https://voice-studio.slhxbl.workers.dev/sitemap.xml
