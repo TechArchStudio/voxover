@@ -270,67 +270,90 @@ function buildPlan(text, gap) {
   return out;
 }
 
-/* ---------- Pro: Gumroad license ---------- */
+/* ---------- Plans: Free, Pro, Unlimited (Gumroad licenses) ---------- */
 const PRO_KEY = "voiceStudio.pro";
 let pro = null;
 try { pro = JSON.parse(localStorage.getItem(PRO_KEY) || "null"); } catch (e) { pro = null; }
-const isPro = () => !!(pro && pro.key);
-const shopReady = () => !!(CONFIG.gumroadProductId && CONFIG.gumroadUrl);
+const plan = () => (pro && pro.key) ? (pro.plan === "unlimited" ? "unlimited" : "pro") : "free";
+const isPro = () => plan() !== "free";
+const isUnlimited = () => plan() === "unlimited";
+const planName = () => isPro() ? CONFIG.plans[plan()].name : "Free";
+const charLimit = () => isPro() ? CONFIG.plans[plan()].charLimit : CONFIG.freeCharLimit;
+const voiceLimit = () => isPro() ? CONFIG.plans[plan()].myVoices : 0;
+const planReady = k => !!(CONFIG.plans[k].gumroadProductId && CONFIG.plans[k].gumroadUrl);
+const shopReady = () => planReady("pro") || planReady("unlimited");
+const fmtN = n => n.toLocaleString("en-US");
 
-async function verifyLicense(key, increment) {
-  const body = new URLSearchParams({
-    product_id: CONFIG.gumroadProductId,
-    license_key: key.trim(),
-    increment_uses_count: increment ? "true" : "false"
-  });
+async function verifyOne(productId, key, increment) {
+  const body = new URLSearchParams({ product_id: productId, license_key: key.trim(), increment_uses_count: increment ? "true" : "false" });
   let r;
   try { r = await fetch("https://api.gumroad.com/v2/licenses/verify", { method: "POST", body }); }
   catch (e) { const err = new Error("Could not reach Gumroad. Check your connection and try again."); err.offline = true; throw err; }
   const d = await r.json().catch(() => ({}));
-  if (!d.success) throw new Error(d.message || "That license key was not found.");
+  if (!d.success) { const err = new Error(d.message || "That license key was not found."); err.notFound = true; throw err; }
   const p = d.purchase || {};
-  if (p.refunded || p.chargebacked) throw new Error("This purchase was refunded, so Pro is not active.");
-  if (p.subscription_ended_at || p.subscription_failed_at) throw new Error("This subscription is no longer active. Renew it on Gumroad to use Pro again.");
+  if (p.refunded || p.chargebacked) throw new Error("This purchase was refunded, so the plan is not active.");
+  if (p.subscription_ended_at || p.subscription_failed_at) throw new Error("This subscription is no longer active. Renew it on Gumroad to use it again.");
   if (increment && d.uses > CONFIG.maxDevices) throw new Error(`This key is already active on ${CONFIG.maxDevices} devices. Remove it from another browser, or contact support.`);
   return { email: p.email || "" };
+}
+// Tries the Unlimited product first, then Pro, so one box works for both plans
+async function verifyLicense(key, increment, only) {
+  let last = null;
+  for (const k of only ? [only] : ["unlimited", "pro"]) {
+    const id = CONFIG.plans[k].gumroadProductId;
+    if (!id) continue;
+    try { return { ...(await verifyOne(id, key, increment)), plan: k }; }
+    catch (e) { if (!e.notFound) throw e; last = e; }
+  }
+  throw last || new Error("That license key was not found.");
 }
 function savePro() {
   try { pro ? localStorage.setItem(PRO_KEY, JSON.stringify(pro)) : localStorage.removeItem(PRO_KEY); } catch (e) { /* storage unavailable */ }
 }
 function renderPro() {
-  const on = isPro();
+  const on = isPro(), p = plan();
   const gp = $("goPro");
-  gp.textContent = on ? "Pro ✓" : "Go Pro";
+  gp.textContent = on ? `${planName()} ✓` : "Upgrade";
   gp.classList.toggle("is-pro", on);
   $("licForm").hidden = on;
   $("licActive").hidden = !on;
-  $("licTitle").textContent = on ? "Pro is active" : "Already subscribed?";
+  $("licTitle").textContent = on ? `${planName()} is active` : "Already subscribed?";
   $("licNote").textContent = on
-    ? `Pro is unlocked in this browser${pro.email ? " for " + pro.email : ""}. Manage or cancel your membership from your Gumroad receipt email.`
-    : "Paste the license key from your Gumroad receipt email to unlock Pro in this browser.";
-  const buy = $("buyPro");
-  if (on) { buy.textContent = "You're on Pro"; buy.removeAttribute("href"); }
-  else if (shopReady()) { buy.textContent = "Subscribe with Gumroad"; buy.href = CONFIG.gumroadUrl; }
-  else { buy.textContent = "Pro is coming soon"; buy.removeAttribute("href"); }
+    ? `${planName()} is unlocked in this browser${pro.email ? " for " + pro.email : ""}. Manage or cancel your membership from your Gumroad receipt email.`
+    : "Paste the license key from your Gumroad receipt email to unlock your plan in this browser.";
+  [["pro", "buyPro"], ["unlimited", "buyUnl"]].forEach(([k, id]) => {
+    const b = $(id);
+    b.classList.remove("cur");
+    if (p === k) { b.textContent = "Your current plan"; b.removeAttribute("href"); b.classList.add("cur"); }
+    else if (k === "pro" && p === "unlimited") { b.textContent = "Included in Unlimited"; b.removeAttribute("href"); b.classList.add("cur"); }
+    else if (planReady(k)) { b.textContent = p === "pro" ? "Upgrade to Unlimited" : `Get ${CONFIG.plans[k].name}`; b.href = CONFIG.plans[k].gumroadUrl; }
+    else { b.textContent = "Coming soon"; b.removeAttribute("href"); }
+  });
   $("licGo").disabled = !shopReady();
-  if (!shopReady() && !on) $("licMsg").textContent = "Pro subscriptions open soon.";
+  if (!shopReady() && !on) $("licMsg").textContent = "Subscriptions open soon.";
   document.querySelectorAll(".pro-tag").forEach(t => { t.hidden = on; });
+  document.querySelectorAll(".unl-tag").forEach(t => { t.hidden = isUnlimited(); });
 }
-$("proPrice").textContent = CONFIG.price;
-$("upPrice").textContent = CONFIG.price;
+$("proPrice").textContent = CONFIG.plans.pro.price;
+$("unlPrice").textContent = CONFIG.plans.unlimited.price;
+$("upPrice").textContent = CONFIG.plans.pro.price;
+$("upPrice2").textContent = CONFIG.plans.unlimited.price;
+$("proChars").textContent = fmtN(CONFIG.plans.pro.charLimit);
+$("proVoices").textContent = CONFIG.plans.pro.myVoices;
 $("licGo").addEventListener("click", async () => {
   const key = $("licKey").value.trim();
   if (!key) { $("licMsg").textContent = "Paste your license key first."; return; }
   $("licGo").disabled = true;
   $("licMsg").textContent = "Checking your license…";
   try {
-    const { email } = await verifyLicense(key, true);
-    pro = { key, email, checked: Date.now() };
+    const { email, plan: k } = await verifyLicense(key, true);
+    pro = { key, email, plan: k, checked: Date.now() };
     savePro();
     $("licKey").value = "";
-    $("licMsg").textContent = "Pro unlocked. Enjoy all 100 voices!";
+    $("licMsg").textContent = `${CONFIG.plans[k].name} unlocked. Enjoy all 100 voices!`;
     renderAll();
-    toast("Pro unlocked");
+    toast(`${CONFIG.plans[k].name} unlocked`);
   } catch (err) {
     $("licMsg").textContent = err.message;
   } finally { $("licGo").disabled = !shopReady(); }
@@ -341,23 +364,24 @@ $("licOut").addEventListener("click", () => {
   if (!voiceAllowed(currentVoice())) state.voice = "af_heart";
   renderAll();
 });
-// Re-check the subscription once a day; stay on Pro if Gumroad can't be reached
+// Re-check the subscription once a day; keep the plan if Gumroad can't be reached
 (async () => {
-  if (!isPro() || !shopReady() || Date.now() - (pro.checked || 0) < 864e5) return;
+  if (!isPro() || !planReady(plan()) || Date.now() - (pro.checked || 0) < 864e5) return;
   try {
-    await verifyLicense(pro.key, false);
+    await verifyLicense(pro.key, false, plan());
     pro.checked = Date.now(); savePro();
   } catch (err) {
     if (err.offline) return;
     pro = null; savePro();
     if (!voiceAllowed(currentVoice())) state.voice = "af_heart";
     renderAll();
-    toast("Your Pro subscription has ended. You're back on the free plan.");
+    toast("Your subscription has ended. You're back on the free plan.");
   }
 })();
 
 const upsell = $("upsell");
-function needPro(text) {
+function needPro(text, need = "pro") {
+  $("upTitle").textContent = need === "unlimited" ? "This is an Unlimited feature" : "This is a Pro feature";
   $("upText").textContent = text;
   try { upsell.showModal(); } catch (e) { $("pricing").scrollIntoView({ behavior: "smooth" }); }
   return false;
@@ -426,9 +450,9 @@ function updateMeta() {
   const t = script.value.replace(/\[pause[^\]]*\]/gi, " ");
   const words = (t.match(/[\p{L}\p{N}'’]+/gu) || []).length;
   const len = spokenLen(script.value);
-  const limit = isPro() ? "" : ` / ${CONFIG.freeCharLimit.toLocaleString("en-US")}`;
-  $("counts").textContent = `${len.toLocaleString("en-US")}${limit} characters · ${words} words`;
-  $("counts").style.color = !isPro() && len > CONFIG.freeCharLimit ? "#d0384b" : "";
+  const lim = charLimit();
+  $("counts").textContent = `${fmtN(len)}${lim ? " / " + fmtN(lim) : ""} characters · ${words} words`;
+  $("counts").style.color = lim && len > lim ? "#d0384b" : "";
   const est = words / 2.6 / +speed.value;
   $("estimate").textContent = words ? `≈ ${fmtTime(est)} of audio` : "";
   $("speedV").textContent = (+speed.value).toFixed(2) + "×";
@@ -510,8 +534,12 @@ async function generate() {
   if (busy) return toast("Please wait, a voice is still being generated.");
   const v = currentVoice();
   if (!voiceAllowed(v)) return needPro(`${v.name} is a Pro voice. The 28 original voices are free.`);
-  if (!isPro() && spokenLen(script.value) > CONFIG.freeCharLimit)
-    return needPro(`Free voiceovers can be up to ${CONFIG.freeCharLimit.toLocaleString("en-US")} characters. Pro removes the limit.`);
+  const lim = charLimit();
+  if (lim && spokenLen(script.value) > lim) {
+    return isPro()
+      ? needPro(`Pro voiceovers can be up to ${fmtN(lim)} characters. Unlimited removes the limit.`, "unlimited")
+      : needPro(`Free voiceovers can be up to ${fmtN(lim)} characters. Pro allows ${fmtN(CONFIG.plans.pro.charLimit)}, and Unlimited has no limit.`);
+  }
   if (!sentences(script.value.replace(/\[pause[^\]]*\]/gi, " ")).length) { setProg(0, "Write a script first."); script.focus(); return; }
   lockUI(true);
   const t0 = performance.now();
@@ -596,7 +624,7 @@ let batchFiles = [];
 const batchAudio = new Audio();
 batchAudio.setAttribute("playsinline", "");
 $("batchGo").addEventListener("click", async () => {
-  if (!isPro()) return needPro("Batch generation is part of Pro: write many scripts and get one file for each.");
+  if (!isUnlimited()) return needPro("Batch generation is part of Unlimited: write many scripts and get one file for each, plus a ZIP of all of them.", "unlimited");
   if (busy) return toast("Please wait, a voice is still being generated.");
   const v = currentVoice();
   const scripts = $("batchText").value.split(/^\s*-{3,}\s*$/m).map(x => x.trim()).filter(x => sentences(x.replace(/\[pause[^\]]*\]/gi, " ")).length);
@@ -807,7 +835,8 @@ function addMine(name, mix) {
   return id;
 }
 $("cSave").addEventListener("click", () => {
-  if (!isPro()) return needPro("Saving your own voices is part of Pro. You can still preview any blend for free.");
+  if (!isPro()) return needPro("Saving your own voices is part of Pro and Unlimited. You can still preview any blend for free.");
+  if (voiceLimit() && state.mine.length >= voiceLimit()) return needPro(`Pro can save up to ${voiceLimit()} voices. Unlimited saves as many as you like.`, "unlimited");
   const mix = creatorMix();
   if (!mix.length) return toast("Turn up at least one voice.");
   const name = $("cName").value.trim();
@@ -822,7 +851,8 @@ $("importFile").addEventListener("change", async e => {
   const f = e.target.files[0];
   e.target.value = "";
   if (!f) return;
-  if (!isPro()) return needPro("Importing voices is part of Pro.");
+  if (!isPro()) return needPro("Importing voices is part of Pro and Unlimited.");
+  if (voiceLimit() && state.mine.length >= voiceLimit()) return needPro(`Pro can save up to ${voiceLimit()} voices. Unlimited saves as many as you like.`, "unlimited");
   try {
     const d = JSON.parse(await f.text());
     const ids = new Set(ORIGINALS.map(o => o[0]));
