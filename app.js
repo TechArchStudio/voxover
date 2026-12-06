@@ -594,6 +594,7 @@ function renderHistory() {
 /* ---------- Batch (Pro) ---------- */
 let batchFiles = [];
 const batchAudio = new Audio();
+batchAudio.setAttribute("playsinline", "");
 $("batchGo").addEventListener("click", async () => {
   if (!isPro()) return needPro("Batch generation is part of Pro: write many scripts and get one file for each.");
   if (busy) return toast("Please wait, a voice is still being generated.");
@@ -641,9 +642,21 @@ $("batchZip").addEventListener("click", async () => {
 /* ---------- Voice previews ---------- */
 const previewCache = new Map();
 const previewAudio = new Audio();
+previewAudio.setAttribute("playsinline", "");
+// iPhone Safari only lets a page play sound right after a tap. Generation takes a few seconds,
+// so "unlock" the player during the tap with a tiny silent clip, then reuse it when the voice is ready.
+const SILENT = URL.createObjectURL(toWav(new Float32Array(240)));
+function unlockAudio(el) {
+  if (el.dataset.unlocked) return;
+  el.dataset.unlocked = "1";
+  el.src = SILENT;
+  const p = el.play();
+  if (p && p.catch) p.catch(() => {});
+}
 let previewBusy = null;
 async function preview(v, btn) {
   if (previewBusy) return toast("One preview at a time, please.");
+  unlockAudio(previewAudio);
   const key = JSON.stringify(v.mix);
   const label = btn ? btn.textContent : "";
   try {
@@ -656,7 +669,8 @@ async function preview(v, btn) {
       previewCache.set(key, URL.createObjectURL(toWav(audio)));
     }
     previewAudio.src = previewCache.get(key);
-    await previewAudio.play();
+    try { await previewAudio.play(); }
+    catch (e) { toast("Your browser blocked playback. Tap ▶ Listen again to hear it."); }
   } catch (err) {
     console.error(err);
     toast("Preview failed: " + err.message);
