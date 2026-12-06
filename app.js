@@ -106,7 +106,7 @@ const VOICES = [
       accent: accents.size > 1 ? "Transatlantic" : accentOf(mix[0][0]), mix };
   })
 ];
-VOICES.forEach(v => { v.recipe = v.type === "Original" ? `Original voice · grade ${v.grade}` : recipeText(v.mix); });
+VOICES.forEach(v => { v.recipe = v.type === "Original" ? `Original voice${v.top ? " · Top pick" : ""}` : recipeText(v.mix); });
 
 /* ---------- Toast ---------- */
 let toastT;
@@ -398,13 +398,14 @@ try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { saved
 const state = {
   voice: saved.voice || "af_heart",
   favs: new Set(saved.favs || []),
+  recent: Array.isArray(saved.recent) ? saved.recent.filter(x => typeof x === "string").slice(0, 6) : [],
   mine: Array.isArray(saved.mine) ? saved.mine.filter(m => m && m.id && m.name && Array.isArray(m.mix)) : [],
   filter: { q: "", gender: "all", accent: "all", type: "all", fav: false }
 };
 function persist() {
   try {
     localStorage.setItem(KEY, JSON.stringify({
-      voice: state.voice, favs: [...state.favs], mine: state.mine,
+      voice: state.voice, favs: [...state.favs], recent: state.recent, mine: state.mine,
       script: $("script").value, speed: $("speed").value, gap: $("gap").value, format: $("format").value
     }));
   } catch (e) { /* storage unavailable */ }
@@ -468,7 +469,28 @@ function renderSelected() {
   $("selAv").style.color = v.gender === "Male" ? "var(--bg)" : "var(--mintInk)";
   $("selName").textContent = v.name;
   $("selRecipe").textContent = `${v.gender} · ${v.accent} · ${v.recipe}`;
+  renderQuick();
 }
+
+// Quick picks under the selected voice: current, recent and saved voices, topped up with top picks
+const QUICK_DEFAULTS = ["af_heart", "af_bella", "bf_emma", "am_michael", "bm_george", "am_fenrir"];
+function renderQuick() {
+  const ids = [state.voice, ...state.recent, ...state.favs, ...QUICK_DEFAULTS];
+  const seen = new Set(), list = [];
+  for (const id of ids) {
+    const v = voiceById(id);
+    if (!v || seen.has(id) || !voiceAllowed(v)) continue;
+    seen.add(id); list.push(v);
+    if (list.length >= 8) break;
+  }
+  $("quickWrap").hidden = list.length < 2;
+  $("quick").innerHTML = list.map(v =>
+    `<button type="button" data-id="${esc(v.id)}" class="${v.id === state.voice ? "on" : ""}" aria-pressed="${v.id === state.voice}">${state.favs.has(v.id) ? "♥ " : ""}${esc(v.name)}</button>`).join("");
+}
+$("quick").addEventListener("click", e => {
+  const b = e.target.closest("button[data-id]");
+  if (b && b.dataset.id !== state.voice) selectVoice(b.dataset.id, false);
+});
 
 const setProg = (p, msg) => {
   $("prog").style.width = Math.round(Math.max(0, Math.min(1, p)) * 100) + "%";
@@ -743,10 +765,21 @@ function card(v) {
       ${mineBtns ? `<div class="ac">${mineBtns}</div>` : ""}
     </article>`;
 }
+// Voices are shown in groups (by accent and gender, then blends) instead of one long list
+const GROUP_ORDER = ["My voices", "American · Female", "American · Male", "British · Female", "British · Male", "Female blends", "Male blends"];
+const groupOf = v => v.type === "Mine" ? "My voices" : v.type === "Blend" ? `${v.gender} blends` : `${v.accent} · ${v.gender}`;
+const groupBadge = name => name === "My voices" ? "" : name.endsWith("blends") ? (isPro() ? "" : "Pro") : "Free";
+function grouped(list) {
+  const m = new Map(GROUP_ORDER.map(g => [g, []]));
+  list.forEach(v => m.get(groupOf(v)).push(v));
+  return [...m].filter(([, items]) => items.length);
+}
 function renderGrid() {
   const list = allVoices().filter(matches);
   $("vCount").textContent = `Showing ${list.length} of ${allVoices().length} voices${isPro() ? "" : " · 28 free"}`;
-  $("grid").innerHTML = list.length ? list.map(card).join("") : `<div class="empty">No voices match these filters.</div>`;
+  $("grid").innerHTML = list.length
+    ? grouped(list).map(([g, items]) => `<h3 class="g-hd">${esc(g)} <span class="note">${items.length}${groupBadge(g) ? " · " + groupBadge(g) : ""}</span></h3>${items.map(card).join("")}`).join("")
+    : `<div class="empty">No voices match these filters.</div>`;
   const mine = state.mine.map(mineVoice);
   $("myGrid").innerHTML = mine.length ? mine.map(card).join("") : `<div class="empty">Your saved voices will appear here.</div>`;
 }
@@ -762,6 +795,7 @@ function onCardClick(e) {
     state.favs.has(id) ? state.favs.delete(id) : state.favs.add(id);
     persist();
     renderGrid();
+    renderQuick();
   }
   if (act === "delete") {
     state.mine = state.mine.filter(m => m.id !== id);
@@ -783,11 +817,13 @@ function selectVoice(id, jump) {
   const v = voiceById(id);
   if (!voiceAllowed(v)) return needPro(`${v.name} is a Pro voice. Pro unlocks all 100 voices and your own saved voices.`);
   state.voice = id;
+  state.recent = [id, ...state.recent.filter(x => x !== id)].slice(0, 6);
   persist();
   renderSelected();
   renderGrid();
   toast(`${v.name} selected`);
   if (jump) $("studio").scrollIntoView({ behavior: "smooth" });
+  return true;
 }
 $("q").addEventListener("input", e => { state.filter.q = e.target.value; renderGrid(); });
 $("fGender").addEventListener("click", e => {
@@ -804,6 +840,86 @@ $("fFav").addEventListener("click", e => {
   e.currentTarget.setAttribute("aria-pressed", state.filter.fav);
   e.currentTarget.classList.toggle("mint", state.filter.fav);
   renderGrid();
+});
+
+/* ---------- Voice picker (opens from the studio, no scrolling away) ---------- */
+const picker = $("picker");
+const pk = { tab: "all", gender: null, accent: null, q: "" };
+function pkMatches(v) {
+  if (pk.tab === "free" && v.type !== "Original") return false;
+  if (pk.tab === "pro" && v.type !== "Blend") return false;
+  if (pk.tab === "fav" && !state.favs.has(v.id)) return false;
+  if (pk.gender && v.gender !== pk.gender) return false;
+  if (pk.accent && v.accent !== pk.accent) return false;
+  const q = pk.q.trim().toLowerCase();
+  if (q && !`${v.name} ${v.gender} ${v.accent} ${v.type} ${v.recipe}`.toLowerCase().includes(q)) return false;
+  return true;
+}
+function pkRow(v) {
+  const locked = !voiceAllowed(v), on = v.id === state.voice;
+  const sub = v.type === "Original" ? `${v.top ? "Top pick · " : ""}${v.accent} ${v.gender.toLowerCase()}` : v.recipe;
+  return `<div class="pk-row ${v.gender}${on ? " on" : ""}${locked ? " locked" : ""}" data-id="${esc(v.id)}">
+    <button type="button" class="pk-main" data-act="pick" aria-label="${on ? "Selected: " : "Use "}${esc(v.name)}${locked ? " (Pro)" : ""}">
+      <span class="av" aria-hidden="true">${esc(v.name[0])}</span>
+      <span class="pk-txt"><span class="nm">${esc(v.name)}${locked ? `<span class="pk-lock">PRO</span>` : ""}</span><span class="note">${esc(sub)}</span></span>
+      ${on ? `<span class="pk-check" aria-hidden="true">✓</span>` : ""}
+    </button>
+    <button type="button" class="fav" data-act="fav" aria-pressed="${state.favs.has(v.id)}" aria-label="Save ${esc(v.name)}">♥</button>
+    <button type="button" class="pk-play" data-act="preview" aria-label="Listen to ${esc(v.name)}">▶</button>
+  </div>`;
+}
+function renderPicker() {
+  if (!picker.open) return;
+  const sections = [];
+  if (pk.tab === "all" && !pk.q.trim() && !pk.gender && !pk.accent) {
+    const rec = state.recent.map(voiceById).filter(v => v && voiceAllowed(v)).slice(0, 4);
+    if (rec.length) sections.push(["Recently used", "", rec]);
+  }
+  grouped(allVoices().filter(pkMatches)).forEach(([g, items]) => sections.push([g, groupBadge(g), items]));
+  $("pkList").innerHTML = sections.length
+    ? sections.map(([g, badge, items]) => `<div class="pk-group"><span>${esc(g)}</span><span>${items.length}${badge ? " · " + badge : ""}</span></div>${items.map(pkRow).join("")}`).join("")
+    : `<div class="empty" style="margin:16px 8px">${pk.tab === "fav" && !state.favs.size ? "Tap ♥ on any voice to keep it here." : "No voices match. Try another filter."}</div>`;
+}
+function openPicker() {
+  try { picker.showModal(); } catch (e) { $("voices").scrollIntoView({ behavior: "smooth" }); return; }
+  renderPicker();
+  const on = $("pkList").querySelector(".pk-row.on");
+  if (on && !state.recent.length) on.scrollIntoView({ block: "center" });
+}
+$("openPicker").addEventListener("click", openPicker);
+$("pkClose").addEventListener("click", () => picker.close());
+picker.addEventListener("click", e => { if (e.target === picker) picker.close(); });
+$("upGo").addEventListener("click", () => { if (picker.open) picker.close(); });
+$("pkQ").addEventListener("input", e => { pk.q = e.target.value; renderPicker(); });
+$("pkTabs").addEventListener("click", e => {
+  const b = e.target.closest("button[data-v]");
+  if (!b) return;
+  pk.tab = b.dataset.v;
+  $("pkTabs").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b));
+  $("pkList").scrollTop = 0;
+  renderPicker();
+});
+$("pkChips").addEventListener("click", e => {
+  const b = e.target.closest("button[data-k]");
+  if (!b) return;
+  const k = b.dataset.k, v = pk[k] === b.dataset.v ? null : b.dataset.v;
+  pk[k] = v;
+  $("pkChips").querySelectorAll(`button[data-k="${k}"]`).forEach(x => x.setAttribute("aria-pressed", x.dataset.v === v));
+  $("pkList").scrollTop = 0;
+  renderPicker();
+});
+$("pkList").addEventListener("click", e => {
+  const b = e.target.closest("button[data-act]");
+  if (!b) return;
+  const id = b.closest(".pk-row").dataset.id, v = voiceById(id);
+  if (!v) return;
+  const act = b.dataset.act;
+  if (act === "preview") preview(v, b);
+  if (act === "pick") { if (selectVoice(id, false)) picker.close(); }
+  if (act === "fav") {
+    state.favs.has(id) ? state.favs.delete(id) : state.favs.add(id);
+    persist(); renderPicker(); renderGrid(); renderQuick();
+  }
 });
 
 /* ---------- My voices: creator (Pro) ---------- */
@@ -869,6 +985,7 @@ function renderAll() {
   renderPro();
   renderSelected();
   renderGrid();
+  renderPicker();
   updateMeta();
 }
 if (!voiceAllowed(voiceById(state.voice))) state.voice = "af_heart";
