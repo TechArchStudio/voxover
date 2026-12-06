@@ -1,4 +1,4 @@
-// Voice Studio UI
+// Voxover UI
 import { CONFIG } from "./config.js";
 const $ = id => document.getElementById(id);
 
@@ -631,7 +631,7 @@ $("batchZip").addEventListener("click", async () => {
     batchFiles.forEach(f => zip.file(f.file, f.blob));
     const blob = await zip.generateAsync({ type: "blob" });
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob); a.download = "voice-studio-batch.zip";
+    a.href = URL.createObjectURL(blob); a.download = "voxover-batch.zip";
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   } catch (err) { toast("ZIP failed: " + err.message); }
@@ -652,7 +652,7 @@ async function preview(v, btn) {
       previewBusy = key;
       if (btn) { btn.disabled = true; btn.textContent = engineReady ? "…" : "Loading"; }
       if (!engineReady) toast("Loading the voice model for the first time (about 90 MB)…");
-      const audio = await synth(`Hi, I'm ${v.name}. This is how I sound in Voice Studio.`, v.mix, 1);
+      const audio = await synth(`Hi, I'm ${v.name}. This is how I sound in Voxover.`, v.mix, 1);
       previewCache.set(key, URL.createObjectURL(toWav(audio)));
     }
     previewAudio.src = previewCache.get(key);
@@ -727,7 +727,7 @@ function onCardClick(e) {
     persist(); renderAll(); toast(`${v.name} deleted`);
   }
   if (act === "export") {
-    const blob = new Blob([JSON.stringify({ app: "voice-studio", name: v.name, mix: v.mix }, null, 2)], { type: "application/json" });
+    const blob = new Blob([JSON.stringify({ app: "voxover", name: v.name, mix: v.mix }, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = v.name.replace(/[^\p{L}\p{N} -]/gu, "").trim().replace(/\s+/g, "-") + ".voice.json";
@@ -813,7 +813,7 @@ $("importFile").addEventListener("change", async e => {
     const d = JSON.parse(await f.text());
     const ids = new Set(ORIGINALS.map(o => o[0]));
     const mix = (d.mix || []).filter(x => Array.isArray(x) && ids.has(x[0]) && +x[1] > 0).map(([id, w]) => [id, +w]).slice(0, 3);
-    if (!mix.length) throw new Error("This file does not contain a Voice Studio voice.");
+    if (!mix.length) throw new Error("This file does not contain a Voxover voice.");
     addMine(d.name, mix);
     persist(); renderAll();
     toast(`${String(d.name || "Voice").slice(0, 32)} imported`);

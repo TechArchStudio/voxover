@@ -1,4 +1,4 @@
-// Voice Studio speech engine: runs Kokoro-82M in a background thread so the page stays responsive.
+// Voxover speech engine: runs Kokoro-82M in a background thread so the page stays responsive.
 import { KokoroTTS } from "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js";
 
 const MODEL = "onnx-community/Kokoro-82M-v1.0-ONNX";

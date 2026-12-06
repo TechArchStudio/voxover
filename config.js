@@ -1,4 +1,4 @@
-// Voice Studio settings. Edit these two lines after you create the Pro product on Gumroad.
+// Voxover settings. Edit these two lines after you create the Pro product on Gumroad.
 export const CONFIG = {
   // Gumroad product ID: Gumroad → Products → your product → Content/License key section shows it.
   gumroadProductId: "",

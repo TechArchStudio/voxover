@@ -1,4 +1,4 @@
-# Voice Studio
+# Voxover
 
 Free, unlimited English text-to-speech in the browser. 100 voices (28 original Kokoro voices + 72 blends), voice previews, a voice mixer, pause markers like `[pause 1]`, and WAV download.
 
