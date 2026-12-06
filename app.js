@@ -1,5 +1,7 @@
 // Voice Studio UI
+import { CONFIG } from "./config.js";
 const $ = id => document.getElementById(id);
+
 
 /* ---------- Voices: 28 originals + 72 blends = 100 ---------- */
 const ORIGINALS = [
@@ -105,34 +107,6 @@ const VOICES = [
   })
 ];
 VOICES.forEach(v => { v.recipe = v.type === "Original" ? `Original voice · grade ${v.grade}` : recipeText(v.mix); });
-
-/* ---------- Saved settings ---------- */
-const KEY = "voiceStudio.v2";
-let saved = {};
-try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { saved = {}; }
-const state = {
-  voice: saved.voice || "af_heart",
-  favs: new Set(saved.favs || []),
-  custom: saved.custom || null,
-  filter: { q: "", gender: "all", accent: "all", type: "all", fav: false }
-};
-const persist = () => {
-  try {
-    localStorage.setItem(KEY, JSON.stringify({
-      voice: state.voice, favs: [...state.favs], custom: state.custom,
-      script: $("script").value, speed: $("speed").value, gap: $("gap").value
-    }));
-  } catch (e) { /* storage unavailable */ }
-};
-const customVoice = () => {
-  if (!state.custom) return null;
-  const lead = [...state.custom].sort((a, b) => b[1] - a[1])[0][0];
-  const accents = new Set(state.custom.map(([id]) => accentOf(id)));
-  return { id: "custom", name: "Custom mix", type: "Blend", gender: genderOf(lead),
-    accent: accents.size > 1 ? "Transatlantic" : accentOf(lead), mix: state.custom, recipe: recipeText(state.custom) };
-};
-const voiceById = id => id === "custom" ? customVoice() : VOICES.find(v => v.id === id);
-const currentVoice = () => voiceById(state.voice) || VOICES[0];
 
 /* ---------- Toast ---------- */
 let toastT;
@@ -296,6 +270,131 @@ function buildPlan(text, gap) {
   return out;
 }
 
+/* ---------- Pro: Gumroad license ---------- */
+const PRO_KEY = "voiceStudio.pro";
+let pro = null;
+try { pro = JSON.parse(localStorage.getItem(PRO_KEY) || "null"); } catch (e) { pro = null; }
+const isPro = () => !!(pro && pro.key);
+const shopReady = () => !!(CONFIG.gumroadProductId && CONFIG.gumroadUrl);
+
+async function verifyLicense(key, increment) {
+  const body = new URLSearchParams({
+    product_id: CONFIG.gumroadProductId,
+    license_key: key.trim(),
+    increment_uses_count: increment ? "true" : "false"
+  });
+  let r;
+  try { r = await fetch("https://api.gumroad.com/v2/licenses/verify", { method: "POST", body }); }
+  catch (e) { const err = new Error("Could not reach Gumroad. Check your connection and try again."); err.offline = true; throw err; }
+  const d = await r.json().catch(() => ({}));
+  if (!d.success) throw new Error(d.message || "That license key was not found.");
+  const p = d.purchase || {};
+  if (p.refunded || p.chargebacked) throw new Error("This purchase was refunded, so Pro is not active.");
+  if (p.subscription_ended_at || p.subscription_failed_at) throw new Error("This subscription is no longer active. Renew it on Gumroad to use Pro again.");
+  if (increment && d.uses > CONFIG.maxDevices) throw new Error(`This key is already active on ${CONFIG.maxDevices} devices. Remove it from another browser, or contact support.`);
+  return { email: p.email || "" };
+}
+function savePro() {
+  try { pro ? localStorage.setItem(PRO_KEY, JSON.stringify(pro)) : localStorage.removeItem(PRO_KEY); } catch (e) { /* storage unavailable */ }
+}
+function renderPro() {
+  const on = isPro();
+  const gp = $("goPro");
+  gp.textContent = on ? "Pro ✓" : "Go Pro";
+  gp.classList.toggle("is-pro", on);
+  $("licForm").hidden = on;
+  $("licActive").hidden = !on;
+  $("licTitle").textContent = on ? "Pro is active" : "Already subscribed?";
+  $("licNote").textContent = on
+    ? `Pro is unlocked in this browser${pro.email ? " for " + pro.email : ""}. Manage or cancel your membership from your Gumroad receipt email.`
+    : "Paste the license key from your Gumroad receipt email to unlock Pro in this browser.";
+  const buy = $("buyPro");
+  if (on) { buy.textContent = "You're on Pro"; buy.removeAttribute("href"); }
+  else if (shopReady()) { buy.textContent = "Subscribe with Gumroad"; buy.href = CONFIG.gumroadUrl; }
+  else { buy.textContent = "Pro is coming soon"; buy.removeAttribute("href"); }
+  $("licGo").disabled = !shopReady();
+  if (!shopReady() && !on) $("licMsg").textContent = "Pro subscriptions open soon.";
+  document.querySelectorAll(".pro-tag").forEach(t => { t.hidden = on; });
+}
+$("proPrice").textContent = CONFIG.price;
+$("upPrice").textContent = CONFIG.price;
+$("licGo").addEventListener("click", async () => {
+  const key = $("licKey").value.trim();
+  if (!key) { $("licMsg").textContent = "Paste your license key first."; return; }
+  $("licGo").disabled = true;
+  $("licMsg").textContent = "Checking your license…";
+  try {
+    const { email } = await verifyLicense(key, true);
+    pro = { key, email, checked: Date.now() };
+    savePro();
+    $("licKey").value = "";
+    $("licMsg").textContent = "Pro unlocked. Enjoy all 100 voices!";
+    renderAll();
+    toast("Pro unlocked");
+  } catch (err) {
+    $("licMsg").textContent = err.message;
+  } finally { $("licGo").disabled = !shopReady(); }
+});
+$("licOut").addEventListener("click", () => {
+  pro = null; savePro();
+  $("licMsg").textContent = "License removed from this browser.";
+  if (!voiceAllowed(currentVoice())) state.voice = "af_heart";
+  renderAll();
+});
+// Re-check the subscription once a day; stay on Pro if Gumroad can't be reached
+(async () => {
+  if (!isPro() || !shopReady() || Date.now() - (pro.checked || 0) < 864e5) return;
+  try {
+    await verifyLicense(pro.key, false);
+    pro.checked = Date.now(); savePro();
+  } catch (err) {
+    if (err.offline) return;
+    pro = null; savePro();
+    if (!voiceAllowed(currentVoice())) state.voice = "af_heart";
+    renderAll();
+    toast("Your Pro subscription has ended. You're back on the free plan.");
+  }
+})();
+
+const upsell = $("upsell");
+function needPro(text) {
+  $("upText").textContent = text;
+  try { upsell.showModal(); } catch (e) { $("pricing").scrollIntoView({ behavior: "smooth" }); }
+  return false;
+}
+$("upClose").addEventListener("click", () => upsell.close());
+$("upGo").addEventListener("click", () => upsell.close());
+upsell.addEventListener("click", e => { if (e.target === upsell) upsell.close(); });
+const voiceAllowed = v => !!v && (v.type === "Original" || isPro());
+
+/* ---------- Saved settings ---------- */
+const KEY = "voiceStudio.v2";
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { saved = {}; }
+const state = {
+  voice: saved.voice || "af_heart",
+  favs: new Set(saved.favs || []),
+  mine: Array.isArray(saved.mine) ? saved.mine.filter(m => m && m.id && m.name && Array.isArray(m.mix)) : [],
+  filter: { q: "", gender: "all", accent: "all", type: "all", fav: false }
+};
+function persist() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify({
+      voice: state.voice, favs: [...state.favs], mine: state.mine,
+      script: $("script").value, speed: $("speed").value, gap: $("gap").value, format: $("format").value
+    }));
+  } catch (e) { /* storage unavailable */ }
+}
+const mineVoice = m => {
+  const lead = [...m.mix].sort((a, b) => b[1] - a[1])[0][0];
+  const accents = new Set(m.mix.map(([id]) => accentOf(id)));
+  return { id: m.id, name: m.name, type: "Mine", gender: genderOf(lead),
+    accent: accents.size > 1 ? "Transatlantic" : accentOf(lead), mix: m.mix, recipe: recipeText(m.mix) };
+};
+const allVoices = () => [...VOICES, ...state.mine.map(mineVoice)];
+const voiceById = id => allVoices().find(v => v.id === id);
+const currentVoice = () => voiceById(state.voice) || VOICES[0];
+
 /* ---------- Studio ---------- */
 const TEMPLATES = {
   "Shorts hook": "What if AI took over the world overnight? You wake up, grab your phone, and every screen shows the same message. [pause 0.6] Banks, airports, power grids. All controlled by a single system. But here's the twist: it doesn't want to destroy us. It wants to fix everything.",
@@ -303,7 +402,7 @@ const TEMPLATES = {
   "Crypto update": "Bitcoin just broke a key resistance level, and traders are paying attention. [pause 0.5] Here are three things to watch this week before you make your next move.",
   "Story narration": "The town had been quiet for years. Nobody talked about the lighthouse anymore.\n\nThen, one cold night in November, its light came back on."
 };
-const script = $("script"), speed = $("speed"), gap = $("gap");
+const script = $("script"), speed = $("speed"), gap = $("gap"), format = $("format");
 $("templates").innerHTML = Object.keys(TEMPLATES).map(k => `<button type="button" data-t="${k}">${k}</button>`).join("") +
   `<button type="button" data-t="">Clear</button>`;
 $("templates").addEventListener("click", e => {
@@ -316,11 +415,20 @@ $("templates").addEventListener("click", e => {
 script.value = saved.script != null ? saved.script : TEMPLATES["Shorts hook"];
 if (saved.speed) speed.value = saved.speed;
 if (saved.gap != null) gap.value = saved.gap;
+if (saved.format === "mp3" && isPro()) format.value = "mp3";
+format.addEventListener("change", () => {
+  if (format.value === "mp3" && !isPro()) { format.value = "wav"; needPro("MP3 download is part of Pro. Free voiceovers download as WAV."); }
+  persist();
+});
 
+const spokenLen = t => t.replace(/\[pause[^\]]*\]/gi, "").trim().length;
 function updateMeta() {
   const t = script.value.replace(/\[pause[^\]]*\]/gi, " ");
   const words = (t.match(/[\p{L}\p{N}'’]+/gu) || []).length;
-  $("counts").textContent = `${script.value.length.toLocaleString("en-US")} characters · ${words} words`;
+  const len = spokenLen(script.value);
+  const limit = isPro() ? "" : ` / ${CONFIG.freeCharLimit.toLocaleString("en-US")}`;
+  $("counts").textContent = `${len.toLocaleString("en-US")}${limit} characters · ${words} words`;
+  $("counts").style.color = !isPro() && len > CONFIG.freeCharLimit ? "#d0384b" : "";
   const est = words / 2.6 / +speed.value;
   $("estimate").textContent = words ? `≈ ${fmtTime(est)} of audio` : "";
   $("speedV").textContent = (+speed.value).toFixed(2) + "×";
@@ -328,7 +436,6 @@ function updateMeta() {
   persist();
 }
 [script, speed, gap].forEach(el => el.addEventListener("input", updateMeta));
-updateMeta();
 
 function renderSelected() {
   const v = currentVoice();
@@ -344,61 +451,95 @@ const setProg = (p, msg) => {
   if (msg) $("status").textContent = msg;
 };
 
-let busy = false, lastUrl = null;
-const history = [];
+// MP3 encoder (loaded only when needed)
+let lameLoading = null;
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    const s = document.createElement("script");
+    s.src = src; s.onload = res; s.onerror = () => rej(new Error("Could not load " + src));
+    document.head.append(s);
+  });
+}
+async function toMp3(samples) {
+  if (!window.lamejs) { lameLoading = lameLoading || loadScript("https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js"); await lameLoading; }
+  const enc = new window.lamejs.Mp3Encoder(1, RATE, 128);
+  const pcm = new Int16Array(samples.length);
+  for (let i = 0; i < samples.length; i++) { const x = Math.max(-1, Math.min(1, samples[i])); pcm[i] = x < 0 ? x * 0x8000 : x * 0x7fff; }
+  const parts = [];
+  for (let i = 0; i < pcm.length; i += 1152) { const b = enc.encodeBuffer(pcm.subarray(i, i + 1152)); if (b.length) parts.push(new Uint8Array(b)); }
+  const end = enc.flush(); if (end.length) parts.push(new Uint8Array(end));
+  return new Blob(parts, { type: "audio/mpeg" });
+}
+async function encode(samples) {
+  return format.value === "mp3" && isPro() ? { blob: await toMp3(samples), ext: "mp3" } : { blob: toWav(samples), ext: "wav" };
+}
+const fileName = (v, text, ext) => {
+  const words = text.replace(/\[pause[^\]]*\]/gi, "").trim().split(/\s+/).slice(0, 5).join(" ");
+  return `${v.name}-${words}`.replace(/[^\p{L}\p{N} -]/gu, "").trim().replace(/\s+/g, "-").slice(0, 60) + "." + ext;
+};
 
+let busy = false;
+async function loadEngineWithBar(base) {
+  if (engineReady) return 0;
+  onLoadProgress = (pct, l, t) => setProg(pct * base, `Downloading voice model: ${(l / 1048576).toFixed(0)} / ${(t / 1048576).toFixed(0)} MB`);
+  setProg(0.01, "Starting the voice engine…");
+  try { await ensureEngine(); } finally { onLoadProgress = null; }
+  return base;
+}
+// Turn one script into samples
+async function render(text, v, onStep) {
+  const plan = buildPlan(text, +gap.value);
+  const total = plan.filter(p => p.text != null).length;
+  const pieces = [];
+  let done = 0;
+  for (const step of plan) {
+    if (step.sil != null) { pieces.push(silence(step.sil)); continue; }
+    onStep(done, total);
+    pieces.push(await synth(step.text, v.mix, +speed.value));
+    done++;
+  }
+  return concat(pieces);
+}
+function lockUI(on) {
+  busy = on;
+  ["generate", "regen", "batchGo"].forEach(id => { $(id).disabled = on; });
+}
+
+const history = [];
 async function generate() {
   if (busy) return toast("Please wait, a voice is still being generated.");
-  const plan = buildPlan(script.value, +gap.value);
-  const total = plan.filter(p => p.text != null).length;
-  if (!total) { setProg(0, "Write a script first."); script.focus(); return; }
   const v = currentVoice();
-  busy = true;
-  $("generate").disabled = true; $("regen").disabled = true;
+  if (!voiceAllowed(v)) return needPro(`${v.name} is a Pro voice. The 28 original voices are free.`);
+  if (!isPro() && spokenLen(script.value) > CONFIG.freeCharLimit)
+    return needPro(`Free voiceovers can be up to ${CONFIG.freeCharLimit.toLocaleString("en-US")} characters. Pro removes the limit.`);
+  if (!sentences(script.value.replace(/\[pause[^\]]*\]/gi, " ")).length) { setProg(0, "Write a script first."); script.focus(); return; }
+  lockUI(true);
   const t0 = performance.now();
-  const hadEngine = engineReady;
   try {
-    if (!engineReady) {
-      onLoadProgress = (pct, l, t) => setProg(pct * 0.35, `Downloading voice model: ${(l / 1048576).toFixed(0)} / ${(t / 1048576).toFixed(0)} MB`);
-      setProg(0.01, "Starting the voice engine…");
-      await ensureEngine();
-      onLoadProgress = null;
-    }
-    const base = hadEngine ? 0 : 0.35;
-    const pieces = [];
-    let done = 0;
-    for (const step of plan) {
-      if (step.sil != null) { pieces.push(silence(step.sil)); continue; }
-      setProg(base + (1 - base) * (done / total), `Generating sentence ${done + 1} of ${total} with ${v.name}…`);
-      pieces.push(await synth(step.text, v.mix, +speed.value));
-      done++;
-    }
-    const all = concat(pieces);
-    const blob = toWav(all);
-    if (lastUrl && !history.some(h => h.url === lastUrl)) URL.revokeObjectURL(lastUrl);
-    lastUrl = URL.createObjectURL(blob);
-    const words = script.value.replace(/\[pause[^\]]*\]/gi, "").trim().split(/\s+/).slice(0, 5).join(" ");
-    const file = `${v.name}-${words}`.replace(/[^\p{L}\p{N} -]/gu, "").trim().replace(/\s+/g, "-").slice(0, 60) + ".wav";
+    const base = await loadEngineWithBar(0.35);
+    const all = await render(script.value, v, (d, t) => setProg(base + (1 - base) * (d / t), `Generating sentence ${d + 1} of ${t} with ${v.name}…`));
+    setProg(0.98, format.value === "mp3" && isPro() ? "Encoding MP3…" : "Saving…");
+    const { blob, ext } = await encode(all);
+    const url = URL.createObjectURL(blob);
+    const file = fileName(v, script.value, ext);
     const secs = all.length / RATE;
-    $("player").src = lastUrl;
-    $("download").href = lastUrl;
+    $("player").src = url;
+    $("download").href = url;
     $("download").download = file;
+    $("download").textContent = "Download " + ext.toUpperCase();
     $("resInfo").textContent = `${fmtTime(secs)} · ${(blob.size / 1048576).toFixed(1)} MB · ${v.name}`;
     $("result").classList.add("on");
     drawWave(all);
-    history.unshift({ url: lastUrl, file, voice: v.name, secs, text: script.value.trim() });
-    if (history.length > 12) { const old = history.pop(); if (old.url !== lastUrl) URL.revokeObjectURL(old.url); }
+    history.unshift({ url, file, voice: v.name, secs, text: script.value.trim() });
+    if (history.length > 12) URL.revokeObjectURL(history.pop().url);
     renderHistory();
-    setProg(1, `Done in ${((performance.now() - t0) / 1000).toFixed(0)} s. Press play or download the WAV.`);
+    setProg(1, `Done in ${((performance.now() - t0) / 1000).toFixed(0)} s. Press play or download.`);
     $("result").scrollIntoView({ behavior: "smooth", block: "nearest" });
   } catch (err) {
     console.error(err);
     setProg(0, "Something went wrong: " + err.message);
     toast("Generation failed. See the message in the studio.");
-  } finally {
-    busy = false; onLoadProgress = null;
-    $("generate").disabled = false; $("regen").disabled = false;
-  }
+  } finally { lockUI(false); }
 }
 $("generate").addEventListener("click", generate);
 $("regen").addEventListener("click", generate);
@@ -413,7 +554,7 @@ function drawWave(samples) {
   const g = c.getContext("2d");
   g.scale(dpr, dpr);
   g.clearRect(0, 0, W, H);
-  g.fillStyle = getComputedStyle(document.body).getPropertyValue("--go") || "#1fae60";
+  g.fillStyle = getComputedStyle(document.body).getPropertyValue("--go").trim() || "#1fae60";
   const bars = Math.max(40, Math.floor(W / 4)), per = Math.max(1, Math.floor(samples.length / bars));
   for (let b = 0; b < bars; b++) {
     let peak = 0;
@@ -425,26 +566,77 @@ function drawWave(samples) {
 const waveObserver = new ResizeObserver(() => { if (lastWave) drawWave(lastWave); });
 waveObserver.observe($("waveCanvas"));
 
+function fileRow(item, onPlay) {
+  const li = document.createElement("li");
+  const info = document.createElement("div");
+  const t = document.createElement("div"); t.className = "t"; t.textContent = item.text;
+  const s = document.createElement("div"); s.className = "s note"; s.textContent = `${item.voice} · ${fmtTime(item.secs)} · ${item.file.split(".").pop().toUpperCase()}`;
+  info.append(t, s);
+  const a = document.createElement("div"); a.className = "a";
+  const play = document.createElement("button"); play.type = "button"; play.textContent = "▶";
+  play.setAttribute("aria-label", "Play " + item.file);
+  play.addEventListener("click", onPlay);
+  const dl = document.createElement("a"); dl.className = "btn"; dl.href = item.url; dl.download = item.file; dl.textContent = "Download";
+  a.append(play, dl);
+  li.append(info, a);
+  return li;
+}
 function renderHistory() {
   $("histCard").hidden = history.length < 1;
   const ol = $("history");
   ol.textContent = "";
-  history.forEach(h => {
-    const li = document.createElement("li");
-    const info = document.createElement("div");
-    const t = document.createElement("div"); t.className = "t"; t.textContent = h.text;
-    const s = document.createElement("div"); s.className = "s"; s.textContent = `${h.voice} · ${fmtTime(h.secs)}`;
-    info.append(t, s);
-    const a = document.createElement("div"); a.className = "a";
-    const play = document.createElement("button"); play.type = "button"; play.textContent = "▶";
-    play.setAttribute("aria-label", "Play " + h.file);
-    play.addEventListener("click", () => { $("player").src = h.url; $("download").href = h.url; $("download").download = h.file; $("player").play().catch(() => {}); });
-    const dl = document.createElement("a"); dl.className = "btn"; dl.href = h.url; dl.download = h.file; dl.textContent = "WAV";
-    a.append(play, dl);
-    li.append(info, a);
-    ol.append(li);
-  });
+  history.forEach(h => ol.append(fileRow(h, () => {
+    $("player").src = h.url; $("download").href = h.url; $("download").download = h.file;
+    $("player").play().catch(() => {});
+  })));
 }
+
+/* ---------- Batch (Pro) ---------- */
+let batchFiles = [];
+const batchAudio = new Audio();
+$("batchGo").addEventListener("click", async () => {
+  if (!isPro()) return needPro("Batch generation is part of Pro: write many scripts and get one file for each.");
+  if (busy) return toast("Please wait, a voice is still being generated.");
+  const v = currentVoice();
+  const scripts = $("batchText").value.split(/^\s*-{3,}\s*$/m).map(x => x.trim()).filter(x => sentences(x.replace(/\[pause[^\]]*\]/gi, " ")).length);
+  if (!scripts.length) { $("batchStatus").textContent = "Add at least one script."; return; }
+  lockUI(true);
+  batchFiles.forEach(f => URL.revokeObjectURL(f.url));
+  batchFiles = [];
+  $("batchList").textContent = "";
+  $("batchZip").disabled = true;
+  try {
+    await loadEngineWithBar(0.35);
+    for (let i = 0; i < scripts.length; i++) {
+      const all = await render(scripts[i], v, (d, t) => { $("batchStatus").textContent = `Script ${i + 1} of ${scripts.length}: sentence ${d + 1} of ${t}`; });
+      const { blob, ext } = await encode(all);
+      const item = { url: URL.createObjectURL(blob), blob, file: `${String(i + 1).padStart(2, "0")}-${fileName(v, scripts[i], ext)}`, voice: v.name, secs: all.length / RATE, text: scripts[i] };
+      batchFiles.push(item);
+      $("batchList").append(fileRow(item, () => { batchAudio.src = item.url; batchAudio.play().catch(() => {}); }));
+    }
+    $("batchStatus").textContent = `${scripts.length} file${scripts.length > 1 ? "s" : ""} ready.`;
+    $("batchZip").disabled = false;
+    setProg(1, "Batch finished.");
+  } catch (err) {
+    console.error(err);
+    $("batchStatus").textContent = "Something went wrong: " + err.message;
+  } finally { lockUI(false); }
+});
+$("batchZip").addEventListener("click", async () => {
+  if (!batchFiles.length) return;
+  $("batchZip").disabled = true;
+  try {
+    if (!window.JSZip) await loadScript("https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js");
+    const zip = new window.JSZip();
+    batchFiles.forEach(f => zip.file(f.file, f.blob));
+    const blob = await zip.generateAsync({ type: "blob" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = "voice-studio-batch.zip";
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  } catch (err) { toast("ZIP failed: " + err.message); }
+  finally { $("batchZip").disabled = false; }
+});
 
 /* ---------- Voice previews ---------- */
 const previewCache = new Map();
@@ -452,7 +644,7 @@ const previewAudio = new Audio();
 let previewBusy = null;
 async function preview(v, btn) {
   if (previewBusy) return toast("One preview at a time, please.");
-  const key = v.id === "custom" ? "custom:" + JSON.stringify(v.mix) : v.id;
+  const key = JSON.stringify(v.mix);
   const label = btn ? btn.textContent : "";
   try {
     if (!previewCache.has(key)) {
@@ -460,8 +652,7 @@ async function preview(v, btn) {
       previewBusy = key;
       if (btn) { btn.disabled = true; btn.textContent = engineReady ? "…" : "Loading"; }
       if (!engineReady) toast("Loading the voice model for the first time (about 90 MB)…");
-      const name = v.id === "custom" ? "your custom voice" : v.name;
-      const audio = await synth(`Hi, I'm ${name}. This is how I sound in Voice Studio.`, v.mix, 1);
+      const audio = await synth(`Hi, I'm ${v.name}. This is how I sound in Voice Studio.`, v.mix, 1);
       previewCache.set(key, URL.createObjectURL(toWav(audio)));
     }
     previewAudio.src = previewCache.get(key);
@@ -477,6 +668,7 @@ async function preview(v, btn) {
 $("selPreview").addEventListener("click", e => preview(currentVoice(), e.currentTarget));
 
 /* ---------- Voice library ---------- */
+const esc = t => String(t).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 function matches(v) {
   const f = state.filter, q = f.q.trim().toLowerCase();
   if (f.gender !== "all" && v.gender !== f.gender) return false;
@@ -486,43 +678,73 @@ function matches(v) {
   if (q && !`${v.name} ${v.gender} ${v.accent} ${v.type} ${v.recipe}`.toLowerCase().includes(q)) return false;
   return true;
 }
-function renderGrid() {
-  const list = VOICES.filter(matches);
-  $("vCount").textContent = `Showing ${list.length} of ${VOICES.length} voices`;
-  $("grid").innerHTML = list.length ? list.map(v => `
-    <article class="vc ${v.gender}${v.id === state.voice ? " on" : ""}" data-id="${v.id}">
+function card(v) {
+  const locked = !voiceAllowed(v), on = v.id === state.voice;
+  const tag = v.top ? `<span class="tag top">Top pick</span><span class="tag">Free</span>`
+    : v.type === "Original" ? `<span class="tag">Free</span>`
+    : v.type === "Mine" ? `<span class="tag top">My voice</span>` : `<span class="tag">Blend</span>`;
+  const proTag = v.type !== "Original" && !isPro() ? `<span class="pro-tag">PRO</span>` : "";
+  const mineBtns = v.type === "Mine" ? `<button data-act="export" aria-label="Export ${esc(v.name)}">Export</button><button data-act="delete" aria-label="Delete ${esc(v.name)}">Delete</button>` : "";
+  return `
+    <article class="vc ${v.gender}${on ? " on" : ""}" data-id="${esc(v.id)}">
       <div class="hd">
-        <div class="av">${v.name[0]}</div>
-        <div><div class="nm">${v.name}</div><div class="note">${v.gender} · ${v.accent}</div></div>
-        <button class="fav" data-act="fav" aria-pressed="${state.favs.has(v.id)}" aria-label="Favorite ${v.name}">♥</button>
+        <div class="av">${esc(v.name[0])}</div>
+        <div><div class="nm">${esc(v.name)}${proTag}</div><div class="note">${v.gender} · ${v.accent}</div></div>
+        <button class="fav" data-act="fav" aria-pressed="${state.favs.has(v.id)}" aria-label="Favorite ${esc(v.name)}">♥</button>
       </div>
-      <div class="tags"><span class="tag${v.top ? " top" : ""}">${v.top ? "Top pick" : v.type}</span>${v.top ? `<span class="tag">Original</span>` : ""}</div>
-      <div class="rc">${v.recipe}</div>
+      <div class="tags">${tag}</div>
+      <div class="rc">${esc(v.recipe)}</div>
       <div class="ac">
-        <button data-act="preview" aria-label="Preview ${v.name}">▶ Listen</button>
-        <button class="use${v.id === state.voice ? " mint" : ""}" data-act="use">${v.id === state.voice ? "Selected" : "Use"}</button>
+        <button data-act="preview" aria-label="Preview ${esc(v.name)}">▶ Listen</button>
+        <button class="use${on ? " mint" : ""}" data-act="use">${on ? "Selected" : locked ? "Unlock" : "Use"}</button>
       </div>
-    </article>`).join("") : `<div class="empty">No voices match these filters.</div>`;
+      ${mineBtns ? `<div class="ac">${mineBtns}</div>` : ""}
+    </article>`;
 }
-$("grid").addEventListener("click", e => {
+function renderGrid() {
+  const list = allVoices().filter(matches);
+  $("vCount").textContent = `Showing ${list.length} of ${allVoices().length} voices${isPro() ? "" : " · 28 free"}`;
+  $("grid").innerHTML = list.length ? list.map(card).join("") : `<div class="empty">No voices match these filters.</div>`;
+  const mine = state.mine.map(mineVoice);
+  $("myGrid").innerHTML = mine.length ? mine.map(card).join("") : `<div class="empty">Your saved voices will appear here.</div>`;
+}
+function onCardClick(e) {
   const b = e.target.closest("button[data-act]");
   if (!b) return;
   const id = b.closest(".vc").dataset.id, v = voiceById(id);
-  if (b.dataset.act === "preview") preview(v, b);
-  if (b.dataset.act === "use") selectVoice(id, true);
-  if (b.dataset.act === "fav") {
+  if (!v) return;
+  const act = b.dataset.act;
+  if (act === "preview") preview(v, b);
+  if (act === "use") selectVoice(id, true);
+  if (act === "fav") {
     state.favs.has(id) ? state.favs.delete(id) : state.favs.add(id);
-    b.setAttribute("aria-pressed", state.favs.has(id));
     persist();
-    if (state.filter.fav) renderGrid();
+    renderGrid();
   }
-});
+  if (act === "delete") {
+    state.mine = state.mine.filter(m => m.id !== id);
+    if (state.voice === id) state.voice = "af_heart";
+    persist(); renderAll(); toast(`${v.name} deleted`);
+  }
+  if (act === "export") {
+    const blob = new Blob([JSON.stringify({ app: "voice-studio", name: v.name, mix: v.mix }, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = v.name.replace(/[^\p{L}\p{N} -]/gu, "").trim().replace(/\s+/g, "-") + ".voice.json";
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  }
+}
+$("grid").addEventListener("click", onCardClick);
+$("myGrid").addEventListener("click", onCardClick);
 function selectVoice(id, jump) {
+  const v = voiceById(id);
+  if (!voiceAllowed(v)) return needPro(`${v.name} is a Pro voice. Pro unlocks all 100 voices and your own saved voices.`);
   state.voice = id;
   persist();
   renderSelected();
   renderGrid();
-  toast(`${currentVoice().name} selected`);
+  toast(`${v.name} selected`);
   if (jump) $("studio").scrollIntoView({ behavior: "smooth" });
 }
 $("q").addEventListener("input", e => { state.filter.q = e.target.value; renderGrid(); });
@@ -542,33 +764,69 @@ $("fFav").addEventListener("click", e => {
   renderGrid();
 });
 
-/* ---------- Voice mixer ---------- */
+/* ---------- My voices: creator (Pro) ---------- */
 const opts = ORIGINALS.map(([id, n]) => `<option value="${id}">${n} · ${genderOf(id)}, ${accentOf(id)}</option>`).join("");
-$("mixA").innerHTML = opts; $("mixB").innerHTML = opts;
-if (state.custom) {
-  $("mixA").value = state.custom[0][0]; $("mixB").value = state.custom[1][0];
-  $("mixW").value = Math.round(state.custom[0][1] * 100);
-} else { $("mixA").value = "af_heart"; $("mixB").value = "af_nicole"; }
-const mixFromUI = () => {
-  const w = +$("mixW").value / 100;
-  return [[$("mixA").value, w], [$("mixB").value, +(1 - w).toFixed(2)]];
-};
-const mixLabel = () => { const w = +$("mixW").value; $("mixWV").textContent = `${w}% A · ${100 - w}% B`; };
-$("mixW").addEventListener("input", mixLabel);
-mixLabel();
-$("mixPrev").addEventListener("click", e => {
-  const mix = mixFromUI();
-  if (mix[0][0] === mix[1][0]) return toast("Pick two different voices.");
-  preview({ id: "custom", name: "Custom mix", mix }, e.currentTarget);
+$("cA").innerHTML = opts; $("cB").innerHTML = opts; $("cC").innerHTML = opts;
+$("cA").value = "af_heart"; $("cB").value = "af_nicole"; $("cC").value = "af_bella";
+function creatorMix() {
+  const raw = [["cA", "cAw"], ["cB", "cBw"], ["cC", "cCw"]].map(([s, w]) => [$(s).value, +$(w).value]).filter(([, w]) => w > 0);
+  const merged = {};
+  raw.forEach(([id, w]) => { merged[id] = (merged[id] || 0) + w; });
+  const total = Object.values(merged).reduce((a, b) => a + b, 0);
+  return Object.entries(merged).map(([id, w]) => [id, +(w / total).toFixed(3)]).sort((a, b) => b[1] - a[1]);
+}
+function updateCreator() {
+  ["cAw", "cBw", "cCw"].forEach(id => { $(id + "V").textContent = $(id).value + "%"; });
+  const mix = creatorMix();
+  $("cRecipe").textContent = mix.length ? "Recipe: " + recipeText(mix) : "Turn up at least one voice.";
+}
+["cA", "cB", "cC", "cAw", "cBw", "cCw"].forEach(id => $(id).addEventListener("input", updateCreator));
+$("cPrev").addEventListener("click", e => {
+  const mix = creatorMix();
+  if (!mix.length) return toast("Turn up at least one voice.");
+  preview({ id: "draft", name: $("cName").value.trim() || "your new voice", mix }, e.currentTarget);
 });
-$("mixUse").addEventListener("click", () => {
-  const mix = mixFromUI();
-  if (mix[0][0] === mix[1][0]) return toast("Pick two different voices.");
-  state.custom = mix;
-  selectVoice("custom", true);
+function addMine(name, mix) {
+  const clean = String(name).trim().slice(0, 32) || "My voice";
+  const id = "mine_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  state.mine.push({ id, name: clean, mix });
+  return id;
+}
+$("cSave").addEventListener("click", () => {
+  if (!isPro()) return needPro("Saving your own voices is part of Pro. You can still preview any blend for free.");
+  const mix = creatorMix();
+  if (!mix.length) return toast("Turn up at least one voice.");
+  const name = $("cName").value.trim();
+  if (!name) { $("cName").focus(); return toast("Give your voice a name."); }
+  const id = addMine(name, mix);
+  $("cName").value = "";
+  state.voice = id;
+  persist(); renderAll();
+  toast(`${name} saved and selected`);
+});
+$("importFile").addEventListener("change", async e => {
+  const f = e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  if (!isPro()) return needPro("Importing voices is part of Pro.");
+  try {
+    const d = JSON.parse(await f.text());
+    const ids = new Set(ORIGINALS.map(o => o[0]));
+    const mix = (d.mix || []).filter(x => Array.isArray(x) && ids.has(x[0]) && +x[1] > 0).map(([id, w]) => [id, +w]).slice(0, 3);
+    if (!mix.length) throw new Error("This file does not contain a Voice Studio voice.");
+    addMine(d.name, mix);
+    persist(); renderAll();
+    toast(`${String(d.name || "Voice").slice(0, 32)} imported`);
+  } catch (err) { toast("Import failed: " + err.message); }
 });
 
 /* ---------- Start ---------- */
-if (!voiceById(state.voice)) state.voice = "af_heart";
-renderSelected();
-renderGrid();
+function renderAll() {
+  renderPro();
+  renderSelected();
+  renderGrid();
+  updateMeta();
+}
+if (!voiceAllowed(voiceById(state.voice))) state.voice = "af_heart";
+updateCreator();
+renderAll();
