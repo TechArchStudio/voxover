@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Seslendirme Stüdyosu</title>
+<title>Voice Studio</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -40,7 +40,7 @@ audio{width:100%;margin:6px 0 12px}
 </head>
 <body>
 <main>
-  <h1>Seslendirme Stüdyosu</h1>
+  <h1>Voice Studio</h1>
   <p class="sub">Ücretsiz, limitsiz İngilizce seslendirme. Yapay zekâ modeli (Kokoro) tamamen senin tarayıcında çalışır.</p>
 
   <section class="card">
@@ -102,7 +102,7 @@ const $ = id => document.getElementById(id);
 const txt=$("txt"), voice=$("voice"), speed=$("speed"), gap=$("gap"), go=$("go"), prog=$("prog"), status=$("status");
 voice.innerHTML = VOICES.map(([v,n])=>`<option value="${v}">${n}</option>`).join("");
 
-const KEY="sesStudyo";
+const KEY="voiceStudio";
 try{const s=JSON.parse(localStorage.getItem(KEY)||"{}");
   if(s.voice)voice.value=s.voice; if(s.speed)speed.value=s.speed; if(s.gap!=null)gap.value=s.gap; if(s.text)txt.value=s.text;}catch(e){}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify({voice:voice.value,speed:speed.value,gap:gap.value,text:txt.value}))}catch(e){}};

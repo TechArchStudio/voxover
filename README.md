@@ -1,4 +1,4 @@
-# Seslendirme Stüdyosu
+# Voice Studio
 
 Ücretsiz, limitsiz İngilizce seslendirme sayfası. Açık kaynaklı Kokoro-82M modeli (Apache 2.0) tamamen tarayıcıda çalışır; metni yaz, sesi seç, WAV olarak indir.
 
