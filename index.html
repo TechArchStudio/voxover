@@ -3,8 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Voice Studio · Free AI Voiceovers</title>
-<meta name="description" content="Free, unlimited English text-to-speech with 100 voices. Runs entirely in your browser. Download WAV files for your videos.">
+<title>Free AI Voiceover Generator &amp; Text to Speech · Voice Studio</title>
+<meta name="description" content="Free AI voiceover generator with 100 natural English voices. Turn text into speech online, no sign-up and no limits, and download WAV files for YouTube, TikTok and Shorts.">
+<meta name="keywords" content="free voiceover generator, text to speech, AI voice generator, free TTS, ElevenLabs alternative, voiceover for YouTube Shorts, TikTok voice">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="https://salihbalci0061-arch.github.io/voice-studio/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Voice Studio">
+<meta property="og:title" content="Voice Studio · Free AI Voiceover Generator">
+<meta property="og:description" content="100 natural English voices. Free, unlimited text to speech in your browser. Download WAV.">
+<meta property="og:url" content="https://salihbalci0061-arch.github.io/voice-studio/">
+<meta property="og:image" content="https://salihbalci0061-arch.github.io/voice-studio/og.png">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Voice Studio · Free AI Voiceover Generator">
+<meta name="twitter:description" content="100 natural English voices. Free, unlimited text to speech in your browser.">
+<meta name="twitter:image" content="https://salihbalci0061-arch.github.io/voice-studio/og.png">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebApplication","name":"Voice Studio","url":"https://salihbalci0061-arch.github.io/voice-studio/","description":"Free AI voiceover generator and text to speech tool with 100 English voices. Runs in the browser and exports WAV files.","applicationCategory":"MultimediaApplication","operatingSystem":"Any (web browser)","browserRequirements":"Requires a modern browser with WebAssembly","inLanguage":"en","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"featureList":["100 English voices","Voice mixer","WAV download","No sign-up","No character limits"]}
+</script>
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is it really free and unlimited?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. The voice model runs on your own device, so there are no credits, no account and no character limits. Speed depends on your phone or computer."}}, {"@type": "Question", "name": "Can I use the audio in YouTube videos?", "acceptedAnswer": {"@type": "Answer", "text": "The Kokoro-82M model is released under the Apache 2.0 license, which allows commercial use. You are responsible for the content of your scripts."}}, {"@type": "Question", "name": "Why is the first run slow?", "acceptedAnswer": {"@type": "Answer", "text": "The first time, your browser downloads the voice model (about 90 MB). It is cached afterwards, so later sessions start in seconds. Use Wi-Fi for the first run."}}, {"@type": "Question", "name": "What are blended voices?", "acceptedAnswer": {"@type": "Answer", "text": "Each voice is described by a style fingerprint. A blend averages two or three fingerprints, for example 60% Heart and 40% Bella, which gives a new voice with its own tone."}}, {"@type": "Question", "name": "Which languages are supported?", "acceptedAnswer": {"@type": "Answer", "text": "English, with American and British accents. Other languages, including Turkish, will be mispronounced."}}, {"@type": "Question", "name": "Does it work on iPhone?", "acceptedAnswer": {"@type": "Answer", "text": "It works in recent Safari and Chrome versions on iPhone, Android and desktop. Computers generate fastest; browsers with WebGPU (recent Chrome and Edge) are fastest of all."}}, {"@type": "Question", "name": "Are my scripts uploaded anywhere?", "acceptedAnswer": {"@type": "Answer", "text": "No. Text is turned into speech inside your browser. Only the model and voice files are downloaded from Hugging Face."}}]}
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
@@ -81,8 +102,8 @@ input,select,textarea{font:16px Inter,sans-serif;color:var(--ink);background:var
 <section class="band" id="top">
   <div class="wrap hero">
     <div>
-      <h1>Studio-quality English voiceovers. Free and unlimited.</h1>
-      <p class="lead">Type a script, pick one of 100 voices, and download a clean WAV file for your Shorts, reels and videos. The AI voice model runs right in your browser, so your scripts never leave your device.</p>
+      <h1>Free AI voiceover generator. 100 natural English voices.</h1>
+      <p class="lead">Turn text into speech online for free. Type a script, pick one of 100 voices, and download a clean WAV file for your Shorts, reels and videos. The AI voice model runs right in your browser, so your scripts never leave your device.</p>
       <div class="cta">
         <a class="btn primary" href="#studio">Open the studio</a>
         <a class="btn" href="#voices">Browse 100 voices</a>
@@ -221,6 +242,24 @@ audio{width:100%}
         <div><label class="lbl" for="mixB" style="margin-top:12px">Voice B</label><select id="mixB"></select></div>
         <div class="row ab" style="margin:0"><button id="mixPrev">▶ Preview</button><button class="primary" id="mixUse">Use mix</button></div>
       </div>
+    </div>
+  </div>
+</section>
+
+<style>
+.uses{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-top:28px}
+.uses h3{font-size:18px}.uses p{color:var(--mute);margin:8px 0 0;font-size:15px}
+@media(max-width:900px){.uses{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:520px){.uses{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band" id="uses">
+  <div class="wrap">
+    <h2>A free text to speech tool for creators</h2>
+    <p class="lead">Voice Studio is a free alternative to paid AI voice generators. Use it anywhere you need a clear, natural English voiceover.</p>
+    <div class="uses">
+      <div class="card"><h3>YouTube Shorts</h3><p>Narrate facts, “what if” stories and top-10 lists in seconds, then drop the WAV into your editor.</p></div>
+      <div class="card"><h3>TikTok and Reels</h3><p>Fast, punchy voiceovers for product comparisons, reviews and trends.</p></div>
+      <div class="card"><h3>Explainers</h3><p>Turn scripts for tutorials, crypto updates or course lessons into calm narration.</p></div>
+      <div class="card"><h3>Stories and audio</h3><p>Read stories, podcasts intros and ads with American or British voices.</p></div>
     </div>
   </div>
 </section>
