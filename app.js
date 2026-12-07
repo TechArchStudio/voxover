@@ -3,7 +3,7 @@ import { CONFIG } from "./config.js";
 const $ = id => document.getElementById(id);
 
 
-/* ---------- Voices: 28 originals + 72 blends = 100 ---------- */
+/* ---------- Voices: 28 English + 13 other-language originals + 72 blends = 113 ---------- */
 const ORIGINALS = [
   ["af_heart","Heart","A"],["af_bella","Bella","A-"],["af_nicole","Nicole","B-"],["af_aoede","Aoede","C+"],
   ["af_kore","Kore","C+"],["af_sarah","Sarah","C+"],["af_nova","Nova","C"],["af_alloy","Alloy","C"],
@@ -86,8 +86,28 @@ Camille|bf_emma:6,af_bella:4
 Graham|am_michael:5,bm_george:5
 Lionel|bm_fable:6,am_fenrir:4`;
 
-const NAME = Object.fromEntries(ORIGINALS.map(([id, n]) => [id, n]));
-const accentOf = id => id[0] === "a" ? "American" : "British";
+// Kokoro voices in other languages. The first letter of the id is the language.
+const WORLD = [
+  ["ef_dora","Dora"],["em_alex","Alex"],["em_santa","Santiago"],
+  ["ff_siwis","Siwis"],
+  ["if_sara","Sara"],["im_nicola","Nicola"],
+  ["pf_dora","Dóra"],["pm_alex","Álex"],["pm_santa","Santos"],
+  ["hf_alpha","Alpha"],["hf_beta","Beta"],["hm_omega","Omega"],["hm_psi","Psi"]
+];
+// Languages in display order. "accent" is the value used by filters and groups.
+const LANGS = [
+  { code: "a", accent: "American", label: "English (US)", short: "English US", flag: "🇺🇸" },
+  { code: "b", accent: "British", label: "English (UK)", short: "English UK", flag: "🇬🇧" },
+  { code: "e", accent: "Spanish", label: "Spanish", short: "Español", flag: "🇪🇸", beta: true, hello: n => `Hola, soy ${n}. Así suena mi voz en Voxover.` },
+  { code: "f", accent: "French", label: "French", short: "Français", flag: "🇫🇷", beta: true, hello: n => `Bonjour, je m'appelle ${n}. Voici ma voix sur Voxover.` },
+  { code: "i", accent: "Italian", label: "Italian", short: "Italiano", flag: "🇮🇹", beta: true, hello: n => `Ciao, sono ${n}. Ecco come suona la mia voce su Voxover.` },
+  { code: "p", accent: "Portuguese", label: "Portuguese (Brazil)", short: "Português", flag: "🇧🇷", beta: true, hello: n => `Olá, eu sou ${n}. É assim que a minha voz soa no Voxover.` },
+  { code: "h", accent: "Hindi", label: "Hindi", short: "हिन्दी", flag: "🇮🇳", beta: true, hello: () => `नमस्ते, यह मेरी आवाज़ है। आपका स्वागत है।` }
+];
+const LANG_BY_CODE = Object.fromEntries(LANGS.map(l => [l.code, l]));
+const LANG_BY_ACCENT = Object.fromEntries(LANGS.map(l => [l.accent, l]));
+const NAME = Object.fromEntries([...ORIGINALS, ...WORLD].map(([id, n]) => [id, n]));
+const accentOf = id => (LANG_BY_CODE[id[0]] || LANGS[0]).accent;
 const genderOf = id => id[1] === "f" ? "Female" : "Male";
 const recipeText = mix => {
   const t = mix.reduce((s, [, w]) => s + w, 0);
@@ -98,6 +118,7 @@ const VOICES = [
     id, name, grade, type: "Original", gender: genderOf(id), accent: accentOf(id), mix: [[id, 1]],
     top: ["A", "A-", "B-"].includes(grade)
   })),
+  ...WORLD.map(([id, name]) => ({ id, name, type: "Original", gender: genderOf(id), accent: accentOf(id), mix: [[id, 1]], world: true })),
   ...BLENDS.trim().split("\n").map((line, i) => {
     const [name, r] = line.split("|");
     const mix = r.split(",").map(p => { const [id, w] = p.split(":"); return [id, +w]; });
@@ -106,7 +127,17 @@ const VOICES = [
       accent: accents.size > 1 ? "Transatlantic" : accentOf(mix[0][0]), mix };
   })
 ];
-VOICES.forEach(v => { v.recipe = v.type === "Original" ? `Original voice${v.top ? " · Top pick" : ""}` : recipeText(v.mix); });
+VOICES.forEach(v => {
+  v.recipe = v.world ? "Original voice · Beta"
+    : v.type === "Original" ? `Original voice${v.top ? " · Top pick" : ""}` : recipeText(v.mix);
+});
+const FREE_COUNT = VOICES.filter(v => v.type === "Original").length;
+// "English (US)", "Mixed English", "Spanish"… shown on cards and used by search
+const langLabel = v => v.accent === "Transatlantic" ? "Mixed English" : LANG_BY_ACCENT[v.accent].label;
+const langText = v => {
+  const l = LANG_BY_ACCENT[v.accent];
+  return `${langLabel(v)} ${l ? l.short : "english"} ${v.accent}`;
+};
 
 /* ---------- Toast ---------- */
 let toastT;
@@ -226,7 +257,7 @@ const fmtTime = s => { const m = Math.floor(s / 60), r = Math.round(s % 60); ret
 
 /* ---------- Script → plan of speech and pauses ---------- */
 function sentences(t) {
-  const list = t.replace(/\s+/g, " ").trim().match(/[^.!?…]+[.!?…]+["'’”)\]]*|[^.!?…]+$/g) || [];
+  const list = t.replace(/\s+/g, " ").trim().match(/[^.!?…।]+[.!?…।]+["'’”)\]]*|[^.!?…।]+$/g) || [];
   const out = [];
   for (let s of list) {
     s = s.trim();
@@ -351,7 +382,7 @@ $("licGo").addEventListener("click", async () => {
     pro = { key, email, plan: k, checked: Date.now() };
     savePro();
     $("licKey").value = "";
-    $("licMsg").textContent = `${CONFIG.plans[k].name} unlocked. Enjoy all 100 voices!`;
+    $("licMsg").textContent = `${CONFIG.plans[k].name} unlocked. Enjoy all ${VOICES.length} voices!`;
     renderAll();
     toast(`${CONFIG.plans[k].name} unlocked`);
   } catch (err) {
@@ -468,7 +499,10 @@ function renderSelected() {
   $("selAv").style.background = v.gender === "Male" ? "var(--ink)" : "var(--mint)";
   $("selAv").style.color = v.gender === "Male" ? "var(--bg)" : "var(--mintInk)";
   $("selName").textContent = v.name;
-  $("selRecipe").textContent = `${v.gender} · ${v.accent} · ${v.recipe}`;
+  $("selRecipe").textContent = `${v.gender} · ${langLabel(v)} · ${v.recipe}`;
+  const l = LANG_BY_ACCENT[v.accent];
+  $("langHint").hidden = !(l && l.beta);
+  if (l && l.beta) $("langHint").textContent = `${l.flag} Write your script in ${l.label}. Voices in this language are in beta, so some words may sound off.`;
   renderQuick();
 }
 
@@ -555,7 +589,7 @@ const history = [];
 async function generate() {
   if (busy) return toast("Please wait, a voice is still being generated.");
   const v = currentVoice();
-  if (!voiceAllowed(v)) return needPro(`${v.name} is a Pro voice. The 28 original voices are free.`);
+  if (!voiceAllowed(v)) return needPro(`${v.name} is a Pro voice. All ${FREE_COUNT} original voices are free.`);
   const lim = charLimit();
   if (lim && spokenLen(script.value) > lim) {
     return isPro()
@@ -715,7 +749,9 @@ async function preview(v, btn) {
       previewBusy = key;
       if (btn) { btn.disabled = true; btn.textContent = engineReady ? "…" : "Loading"; }
       if (!engineReady) toast("Loading the voice model for the first time (about 90 MB)…");
-      const audio = await synth(`Hi, I'm ${v.name}. This is how I sound in Voxover.`, v.mix, 1);
+      const lang = LANG_BY_CODE[[...v.mix].sort((a, b) => b[1] - a[1])[0][0][0]];
+      const hello = lang && lang.hello ? lang.hello(v.name) : `Hi, I'm ${v.name}. This is how I sound in Voxover.`;
+      const audio = await synth(hello, v.mix, 1);
       previewCache.set(key, URL.createObjectURL(toWav(audio)));
     }
     previewAudio.src = previewCache.get(key);
@@ -739,7 +775,7 @@ function matches(v) {
   if (f.accent !== "all" && v.accent !== f.accent) return false;
   if (f.type !== "all" && v.type !== f.type) return false;
   if (f.fav && !state.favs.has(v.id)) return false;
-  if (q && !`${v.name} ${v.gender} ${v.accent} ${v.type} ${v.recipe}`.toLowerCase().includes(q)) return false;
+  if (q && !`${v.name} ${v.gender} ${langText(v)} ${v.type} ${v.recipe}`.toLowerCase().includes(q)) return false;
   return true;
 }
 function card(v) {
@@ -753,7 +789,7 @@ function card(v) {
     <article class="vc ${v.gender}${on ? " on" : ""}" data-id="${esc(v.id)}">
       <div class="hd">
         <div class="av">${esc(v.name[0])}</div>
-        <div><div class="nm">${esc(v.name)}${proTag}</div><div class="note">${v.gender} · ${v.accent}</div></div>
+        <div><div class="nm">${esc(v.name)}${proTag}</div><div class="note">${v.gender} · ${esc(langLabel(v))}</div></div>
         <button class="fav" data-act="fav" aria-pressed="${state.favs.has(v.id)}" aria-label="Favorite ${esc(v.name)}">♥</button>
       </div>
       <div class="tags">${tag}</div>
@@ -766,9 +802,17 @@ function card(v) {
     </article>`;
 }
 // Voices are shown in groups (by accent and gender, then blends) instead of one long list
-const GROUP_ORDER = ["My voices", "American · Female", "American · Male", "British · Female", "British · Male", "Female blends", "Male blends"];
-const groupOf = v => v.type === "Mine" ? "My voices" : v.type === "Blend" ? `${v.gender} blends` : `${v.accent} · ${v.gender}`;
-const groupBadge = name => name === "My voices" ? "" : name.endsWith("blends") ? (isPro() ? "" : "Pro") : "Free";
+const WORLD_LANGS = LANGS.filter(l => l.beta);
+const GROUP_ORDER = ["My voices", "🇺🇸 English (US) · Female", "🇺🇸 English (US) · Male", "🇬🇧 English (UK) · Female", "🇬🇧 English (UK) · Male",
+  ...WORLD_LANGS.map(l => `${l.flag} ${l.label}`), "English blends · Female", "English blends · Male"];
+const groupOf = v => {
+  if (v.type === "Mine") return "My voices";
+  if (v.type === "Blend") return `English blends · ${v.gender}`;
+  const l = LANG_BY_ACCENT[v.accent];
+  return l.beta ? `${l.flag} ${l.label}` : `${l.flag} ${l.label} · ${v.gender}`;
+};
+const groupBadge = name => name === "My voices" ? "" : name.includes("blends") ? (isPro() ? "" : "Pro")
+  : WORLD_LANGS.some(l => name.endsWith(l.label)) ? "Free · Beta" : "Free";
 function grouped(list) {
   const m = new Map(GROUP_ORDER.map(g => [g, []]));
   list.forEach(v => m.get(groupOf(v)).push(v));
@@ -776,7 +820,7 @@ function grouped(list) {
 }
 function renderGrid() {
   const list = allVoices().filter(matches);
-  $("vCount").textContent = `Showing ${list.length} of ${allVoices().length} voices${isPro() ? "" : " · 28 free"}`;
+  $("vCount").textContent = `Showing ${list.length} of ${allVoices().length} voices${isPro() ? "" : ` · ${FREE_COUNT} free`}`;
   $("grid").innerHTML = list.length
     ? grouped(list).map(([g, items]) => `<h3 class="g-hd">${esc(g)} <span class="note">${items.length}${groupBadge(g) ? " · " + groupBadge(g) : ""}</span></h3>${items.map(card).join("")}`).join("")
     : `<div class="empty">No voices match these filters.</div>`;
@@ -815,7 +859,7 @@ $("grid").addEventListener("click", onCardClick);
 $("myGrid").addEventListener("click", onCardClick);
 function selectVoice(id, jump) {
   const v = voiceById(id);
-  if (!voiceAllowed(v)) return needPro(`${v.name} is a Pro voice. Pro unlocks all 100 voices and your own saved voices.`);
+  if (!voiceAllowed(v)) return needPro(`${v.name} is a Pro voice. Pro unlocks all ${VOICES.length} voices and your own saved voices.`);
   state.voice = id;
   state.recent = [id, ...state.recent.filter(x => x !== id)].slice(0, 6);
   persist();
@@ -852,12 +896,15 @@ function pkMatches(v) {
   if (pk.gender && v.gender !== pk.gender) return false;
   if (pk.accent && v.accent !== pk.accent) return false;
   const q = pk.q.trim().toLowerCase();
-  if (q && !`${v.name} ${v.gender} ${v.accent} ${v.type} ${v.recipe}`.toLowerCase().includes(q)) return false;
+  if (q && !`${v.name} ${v.gender} ${langText(v)} ${v.type} ${v.recipe}`.toLowerCase().includes(q)) return false;
   return true;
 }
 function pkRow(v) {
   const locked = !voiceAllowed(v), on = v.id === state.voice;
-  const sub = v.type === "Original" ? `${v.top ? "Top pick · " : ""}${v.accent} ${v.gender.toLowerCase()}` : v.recipe;
+  const l = LANG_BY_ACCENT[v.accent];
+  const sub = v.type === "Original"
+    ? `${v.top ? "Top pick · " : ""}${l.flag} ${l.label} · ${v.gender.toLowerCase()}${l.beta ? " · Beta" : ""}`
+    : `${langLabel(v)} · ${v.recipe}`;
   return `<div class="pk-row ${v.gender}${on ? " on" : ""}${locked ? " locked" : ""}" data-id="${esc(v.id)}">
     <button type="button" class="pk-main" data-act="pick" aria-label="${on ? "Selected: " : "Use "}${esc(v.name)}${locked ? " (Pro)" : ""}">
       <span class="av" aria-hidden="true">${esc(v.name[0])}</span>
@@ -899,15 +946,22 @@ $("pkTabs").addEventListener("click", e => {
   $("pkList").scrollTop = 0;
   renderPicker();
 });
-$("pkChips").addEventListener("click", e => {
+$("pkLangs").innerHTML = `<button type="button" data-k="accent" data-v="" aria-pressed="true">🌐 All</button>` +
+  [...LANGS, { accent: "Transatlantic", short: "Mixed English", flag: "🌍" }]
+    .map(l => `<button type="button" data-k="accent" data-v="${l.accent}" aria-pressed="false">${l.flag} ${l.short}</button>`).join("");
+$("fAccent").innerHTML = `<option value="all">All languages</option>` +
+  LANGS.map(l => `<option value="${l.accent}">${l.flag} ${l.label}</option>`).join("") + `<option value="Transatlantic">🌍 Mixed English (blends)</option>`;
+function onChip(e) {
   const b = e.target.closest("button[data-k]");
   if (!b) return;
-  const k = b.dataset.k, v = pk[k] === b.dataset.v ? null : b.dataset.v;
+  const k = b.dataset.k, v = (pk[k] === b.dataset.v ? null : b.dataset.v) || null;
   pk[k] = v;
-  $("pkChips").querySelectorAll(`button[data-k="${k}"]`).forEach(x => x.setAttribute("aria-pressed", x.dataset.v === v));
+  e.currentTarget.querySelectorAll(`button[data-k="${k}"]`).forEach(x => x.setAttribute("aria-pressed", x.dataset.v === (v || "")));
   $("pkList").scrollTop = 0;
   renderPicker();
-});
+}
+$("pkChips").addEventListener("click", onChip);
+$("pkLangs").addEventListener("click", onChip);
 $("pkList").addEventListener("click", e => {
   const b = e.target.closest("button[data-act]");
   if (!b) return;
