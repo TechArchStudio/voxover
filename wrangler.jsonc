@@ -1,0 +1,16 @@
+// Cloudflare Worker settings for Voxover.
+// The Worker serves the site files and the credit API in server.js.
+// The KV namespace for credits is created automatically on the first deploy (no ID needed).
+{
+  "name": "voxover",
+  "main": "server.js",
+  "compatibility_date": "2025-11-01",
+  "assets": {
+    "directory": "./",
+    "binding": "ASSETS"
+  },
+  "kv_namespaces": [
+    { "binding": "CREDITS" }
+  ],
+  "observability": { "enabled": true }
+}

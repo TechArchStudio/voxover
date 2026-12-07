@@ -3,7 +3,7 @@ import { CONFIG } from "./config.js";
 const $ = id => document.getElementById(id);
 
 
-/* ---------- Voices: 28 originals + 72 blends = 100 ---------- */
+/* ---------- Voices: 28 English + 13 other-language originals + 72 blends = 113 ---------- */
 const ORIGINALS = [
   ["af_heart","Heart","A"],["af_bella","Bella","A-"],["af_nicole","Nicole","B-"],["af_aoede","Aoede","C+"],
   ["af_kore","Kore","C+"],["af_sarah","Sarah","C+"],["af_nova","Nova","C"],["af_alloy","Alloy","C"],
@@ -86,8 +86,28 @@ Camille|bf_emma:6,af_bella:4
 Graham|am_michael:5,bm_george:5
 Lionel|bm_fable:6,am_fenrir:4`;
 
-const NAME = Object.fromEntries(ORIGINALS.map(([id, n]) => [id, n]));
-const accentOf = id => id[0] === "a" ? "American" : "British";
+// Kokoro voices in other languages. The first letter of the id is the language.
+const WORLD = [
+  ["ef_dora","Dora"],["em_alex","Alex"],["em_santa","Santiago"],
+  ["ff_siwis","Siwis"],
+  ["if_sara","Sara"],["im_nicola","Nicola"],
+  ["pf_dora","Dóra"],["pm_alex","Álex"],["pm_santa","Santos"],
+  ["hf_alpha","Alpha"],["hf_beta","Beta"],["hm_omega","Omega"],["hm_psi","Psi"]
+];
+// Languages in display order. "accent" is the value used by filters and groups.
+const LANGS = [
+  { code: "a", accent: "American", label: "English (US)", short: "English US", flag: "🇺🇸" },
+  { code: "b", accent: "British", label: "English (UK)", short: "English UK", flag: "🇬🇧" },
+  { code: "e", accent: "Spanish", label: "Spanish", short: "Español", flag: "🇪🇸", beta: true, hello: n => `Hola, soy ${n}. Así suena mi voz en Voxover.` },
+  { code: "f", accent: "French", label: "French", short: "Français", flag: "🇫🇷", beta: true, hello: n => `Bonjour, je m'appelle ${n}. Voici ma voix sur Voxover.` },
+  { code: "i", accent: "Italian", label: "Italian", short: "Italiano", flag: "🇮🇹", beta: true, hello: n => `Ciao, sono ${n}. Ecco come suona la mia voce su Voxover.` },
+  { code: "p", accent: "Portuguese", label: "Portuguese (Brazil)", short: "Português", flag: "🇧🇷", beta: true, hello: n => `Olá, eu sou ${n}. É assim que a minha voz soa no Voxover.` },
+  { code: "h", accent: "Hindi", label: "Hindi", short: "हिन्दी", flag: "🇮🇳", beta: true, hello: () => `नमस्ते, यह मेरी आवाज़ है। आपका स्वागत है।` }
+];
+const LANG_BY_CODE = Object.fromEntries(LANGS.map(l => [l.code, l]));
+const LANG_BY_ACCENT = Object.fromEntries(LANGS.map(l => [l.accent, l]));
+const NAME = Object.fromEntries([...ORIGINALS, ...WORLD].map(([id, n]) => [id, n]));
+const accentOf = id => (LANG_BY_CODE[id[0]] || LANGS[0]).accent;
 const genderOf = id => id[1] === "f" ? "Female" : "Male";
 const recipeText = mix => {
   const t = mix.reduce((s, [, w]) => s + w, 0);
@@ -98,6 +118,7 @@ const VOICES = [
     id, name, grade, type: "Original", gender: genderOf(id), accent: accentOf(id), mix: [[id, 1]],
     top: ["A", "A-", "B-"].includes(grade)
   })),
+  ...WORLD.map(([id, name]) => ({ id, name, type: "Original", gender: genderOf(id), accent: accentOf(id), mix: [[id, 1]], world: true })),
   ...BLENDS.trim().split("\n").map((line, i) => {
     const [name, r] = line.split("|");
     const mix = r.split(",").map(p => { const [id, w] = p.split(":"); return [id, +w]; });
@@ -106,7 +127,17 @@ const VOICES = [
       accent: accents.size > 1 ? "Transatlantic" : accentOf(mix[0][0]), mix };
   })
 ];
-VOICES.forEach(v => { v.recipe = v.type === "Original" ? `Original voice · grade ${v.grade}` : recipeText(v.mix); });
+VOICES.forEach(v => {
+  v.recipe = v.world ? "Original voice · Beta"
+    : v.type === "Original" ? `Original voice${v.top ? " · Top pick" : ""}` : recipeText(v.mix);
+});
+const FREE_COUNT = VOICES.filter(v => v.type === "Original").length;
+// "English (US)", "Mixed English", "Spanish"… shown on cards and used by search
+const langLabel = v => v.accent === "Transatlantic" ? "Mixed English" : LANG_BY_ACCENT[v.accent].label;
+const langText = v => {
+  const l = LANG_BY_ACCENT[v.accent];
+  return `${langLabel(v)} ${l ? l.short : "english"} ${v.accent}`;
+};
 
 /* ---------- Toast ---------- */
 let toastT;
@@ -226,7 +257,7 @@ const fmtTime = s => { const m = Math.floor(s / 60), r = Math.round(s % 60); ret
 
 /* ---------- Script → plan of speech and pauses ---------- */
 function sentences(t) {
-  const list = t.replace(/\s+/g, " ").trim().match(/[^.!?…]+[.!?…]+["'’”)\]]*|[^.!?…]+$/g) || [];
+  const list = t.replace(/\s+/g, " ").trim().match(/[^.!?…।]+[.!?…।]+["'’”)\]]*|[^.!?…।]+$/g) || [];
   const out = [];
   for (let s of list) {
     s = s.trim();
@@ -270,49 +301,133 @@ function buildPlan(text, gap) {
   return out;
 }
 
-/* ---------- Plans: Free, Pro, Unlimited (Gumroad licenses) ---------- */
-const PRO_KEY = "voiceStudio.pro";
-let pro = null;
-try { pro = JSON.parse(localStorage.getItem(PRO_KEY) || "null"); } catch (e) { pro = null; }
-const plan = () => (pro && pro.key) ? (pro.plan === "unlimited" ? "unlimited" : "pro") : "free";
-const isPro = () => plan() !== "free";
-const isUnlimited = () => plan() === "unlimited";
-const planName = () => isPro() ? CONFIG.plans[plan()].name : "Free";
-const charLimit = () => isPro() ? CONFIG.plans[plan()].charLimit : CONFIG.freeCharLimit;
-const voiceLimit = () => isPro() ? CONFIG.plans[plan()].myVoices : 0;
-const planReady = k => !!(CONFIG.plans[k].gumroadProductId && CONFIG.plans[k].gumroadUrl);
-const shopReady = () => planReady("pro") || planReady("unlimited");
-const fmtN = n => n.toLocaleString("en-US");
+/* ---------- Plans and credits (1 credit = 1 character; balances live on the credit server, server.js) ---------- */
+const LIC_KEY = "voiceStudio.license", DEV_KEY = "voiceStudio.device";
+try { localStorage.removeItem("voiceStudio.pro"); } catch (e) { /* old Pro/Unlimited license format */ }
+const DEVICE_RE = /^[A-Za-z0-9-]{16,64}$/;
+let device = "";
+try { device = localStorage.getItem(DEV_KEY) || ""; } catch (e) { device = ""; }
+if (!DEVICE_RE.test(device)) {
+  device = self.crypto && crypto.randomUUID ? crypto.randomUUID()
+    : Array.from({ length: 32 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
+  try { localStorage.setItem(DEV_KEY, device); } catch (e) { /* storage unavailable */ }
+}
+let lic = null;
+try { lic = JSON.parse(localStorage.getItem(LIC_KEY) || "null"); } catch (e) { lic = null; }
+let bal = null;        // last balance from the server: { plan, limit, used, left, resetsAt }
+let balError = "";
+const fmtN = n => Math.round(n).toLocaleString("en-US");
+const planInfo = id => CONFIG.plans.find(p => p.id === id) || null;
+const plan = () => (lic && lic.key) ? (lic.plan || "starter") : "free";
+const isPaid = () => plan() !== "free";
+const planName = () => isPaid() ? (planInfo(plan()) || { name: "Paid" }).name : "Free";
+const buyUrl = p => (p && p.url) || CONFIG.gumroadUrl;
+const shopReady = () => !!(CONFIG.gumroadUrl || CONFIG.plans.some(p => p.url));
+const minutesOf = credits => { const m = credits / 900; return m < 90 ? `≈ ${Math.max(1, Math.round(m))} min of audio` : `≈ ${Math.round(m / 60)} hours of audio`; };
+const resetDate = () => bal && bal.resetsAt ? new Date(bal.resetsAt).toLocaleDateString("en-US", { month: "long", day: "numeric" }) : "the 1st of next month";
+function saveLic() {
+  try { lic ? localStorage.setItem(LIC_KEY, JSON.stringify(lic)) : localStorage.removeItem(LIC_KEY); } catch (e) { /* storage unavailable */ }
+}
 
-async function verifyOne(productId, key, increment) {
-  const body = new URLSearchParams({ product_id: productId, license_key: key.trim(), increment_uses_count: increment ? "true" : "false" });
+async function api(path, body = {}) {
+  const payload = { device, ...(lic && lic.key ? { key: lic.key } : {}), ...body };
   let r;
-  try { r = await fetch("https://api.gumroad.com/v2/licenses/verify", { method: "POST", body }); }
-  catch (e) { const err = new Error("Could not reach Gumroad. Check your connection and try again."); err.offline = true; throw err; }
-  const d = await r.json().catch(() => ({}));
-  if (!d.success) { const err = new Error(d.message || "That license key was not found."); err.notFound = true; throw err; }
-  const p = d.purchase || {};
-  if (p.refunded || p.chargebacked) throw new Error("This purchase was refunded, so the plan is not active.");
-  if (p.subscription_ended_at || p.subscription_failed_at) throw new Error("This subscription is no longer active. Renew it on Gumroad to use it again.");
-  if (increment && d.uses > CONFIG.maxDevices) throw new Error(`This key is already active on ${CONFIG.maxDevices} devices. Remove it from another browser, or contact support.`);
-  return { email: p.email || "" };
-}
-// Tries the Unlimited product first, then Pro, so one box works for both plans
-async function verifyLicense(key, increment, only) {
-  let last = null;
-  for (const k of only ? [only] : ["unlimited", "pro"]) {
-    const id = CONFIG.plans[k].gumroadProductId;
-    if (!id) continue;
-    try { return { ...(await verifyOne(id, key, increment)), plan: k }; }
-    catch (e) { if (!e.notFound) throw e; last = e; }
+  try {
+    r = await fetch(`${CONFIG.apiBase || ""}/api/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+  } catch (e) {
+    const err = new Error("Could not reach the credit server. Check your connection and try again."); err.offline = true; throw err;
   }
-  throw last || new Error("That license key was not found.");
+  const d = await r.json().catch(() => ({ ok: false, error: r.status === 404 || r.status === 405 ? "Credits are not available on this address. Open Voxover from its main address." : "The credit server had a problem. Try again." }));
+  d.status = r.status;
+  // The license was removed or the subscription ended: fall back to the free plan in this browser
+  if ((d.license === "inactive" || d.license === "ended") && lic) {
+    lic = null; saveLic(); renderPlan();
+    toast(d.error);
+  }
+  return d;
 }
-function savePro() {
-  try { pro ? localStorage.setItem(PRO_KEY, JSON.stringify(pro)) : localStorage.removeItem(PRO_KEY); } catch (e) { /* storage unavailable */ }
+async function refreshBalance() {
+  try {
+    let d = await api("balance");
+    if (!d.ok && d.license) d = await api("balance");
+    if (d.ok) { bal = d; balError = ""; if (lic && d.plan !== "free" && lic.plan !== d.plan) { lic.plan = d.plan; saveLic(); renderPlan(); } }
+    else balError = d.error;
+  } catch (e) { balError = e.message; }
+  renderCredits();
 }
-function renderPro() {
-  const on = isPro(), p = plan();
+function renderCredits() {
+  const pill = $("credits");
+  if (bal) {
+    pill.textContent = `${fmtN(bal.left)} credits`;
+    pill.title = `${fmtN(bal.left)} of ${fmtN(bal.limit)} credits left this month (${planName()} plan). Resets on ${resetDate()}.`;
+    pill.classList.toggle("low", bal.left < Math.min(200, bal.limit * 0.1));
+  } else {
+    pill.textContent = balError ? "Credits offline" : "Credits…";
+    pill.title = balError || "Loading your credits";
+  }
+  updateMeta();
+}
+
+// Asks for more credits or a paid feature
+const upsell = $("upsell");
+function showUpsell(title, text) {
+  $("upTitle").textContent = title;
+  $("upText").textContent = text;
+  try { upsell.showModal(); } catch (e) { $("pricing").scrollIntoView({ behavior: "smooth" }); }
+  return false;
+}
+const needPaid = text => showUpsell("Included in every paid plan", text);
+function needCredits(n) {
+  const left = bal ? bal.left : 0;
+  return showUpsell("Not enough credits",
+    `This needs ${fmtN(n)} credits and you have ${fmtN(left)} left this month. ` +
+    (isPaid() ? `Move to a bigger plan for more credits, or wait until ${resetDate()} when your credits renew.`
+      : `Paid plans start at ${CONFIG.plans[0].price} a month for ${fmtN(CONFIG.plans[0].credits)} credits, or wait until ${resetDate()} for ${fmtN(CONFIG.freeCredits)} new free credits.`));
+}
+$("upClose").addEventListener("click", () => upsell.close());
+$("upGo").addEventListener("click", () => upsell.close());
+upsell.addEventListener("click", e => { if (e.target === upsell) upsell.close(); });
+
+// Takes credits before a voiceover is made; returns a spend ID (refund it if generation fails) or null
+async function spendCredits(n) {
+  let d;
+  try { d = await api("spend", { credits: n }); }
+  catch (e) { setProg(0, e.message); return null; }
+  if (!d.ok && d.license) {
+    try { d = await api("spend", { credits: n }); } catch (e) { setProg(0, e.message); return null; }
+  }
+  if (d.ok) { bal = d; renderCredits(); return d.spendId; }
+  if (d.status === 402) { bal = { ...bal, ...d }; renderCredits(); needCredits(n); return null; }
+  setProg(0, d.error || "Could not check your credits.");
+  return null;
+}
+function refundCredits(id) {
+  if (id) api("refund", { spendId: id }).then(refreshBalance, refreshBalance);
+}
+
+/* Pricing cards are built from config.js */
+$("plans").innerHTML = `
+  <div class="card plan" data-plan="free">
+    <h3>Free</h3>
+    <div class="price">$0 <small>forever</small></div>
+    <div class="cr"><b>${fmtN(CONFIG.freeCredits)}</b> credits / month<span class="note">${minutesOf(CONFIG.freeCredits)}</span></div>
+    <ul><li>${FREE_COUNT} original voices in 6 languages</li><li>WAV download</li><li>No sign-up, runs in your browser</li></ul>
+    <a class="btn" href="#studio">Start for free</a>
+  </div>` + CONFIG.plans.map(p => `
+  <div class="card plan${p.popular ? " pop" : ""}" data-plan="${p.id}">
+    ${p.popular ? `<div class="badge">Most popular</div>` : ""}
+    <h3>${p.name}</h3>
+    <div class="price">${p.price} <small>/ month</small></div>
+    <div class="cr"><b>${fmtN(p.credits)}</b> credits / month<span class="note">${minutesOf(p.credits)}</span></div>
+    <ul><li>All ${VOICES.length} voices, including 72 blends</li><li>MP3 and WAV download</li><li>Batch generation + ZIP</li><li>Save your own voices</li></ul>
+    <a class="btn buy" data-buy="${p.id}" target="_blank" rel="noopener">Get ${p.name}</a>
+  </div>`).join("");
+
+$("upPlans").innerHTML = CONFIG.plans.map(p => `<b>${p.name}</b> ${p.price}/month · ${fmtN(p.credits)} credits`).join("<br>") +
+  `<br><span class="note">Every paid plan unlocks all ${VOICES.length} voices, MP3, batch and saved voices.</span>`;
+
+function renderPlan() {
+  const on = isPaid(), p = plan();
   const gp = $("goPro");
   gp.textContent = on ? `${planName()} ✓` : "Upgrade";
   gp.classList.toggle("is-pro", on);
@@ -320,76 +435,51 @@ function renderPro() {
   $("licActive").hidden = !on;
   $("licTitle").textContent = on ? `${planName()} is active` : "Already subscribed?";
   $("licNote").textContent = on
-    ? `${planName()} is unlocked in this browser${pro.email ? " for " + pro.email : ""}. Manage or cancel your membership from your Gumroad receipt email.`
-    : "Paste the license key from your Gumroad receipt email to unlock your plan in this browser.";
-  [["pro", "buyPro"], ["unlimited", "buyUnl"]].forEach(([k, id]) => {
-    const b = $(id);
+    ? `Your ${planName()} plan is active in this browser${bal && bal.email ? " for " + bal.email : ""}. Manage, change or cancel it from your Gumroad receipt email.`
+    : "Paste the license key from your Gumroad receipt email to use your plan's credits in this browser.";
+  document.querySelectorAll("#plans .plan").forEach(card => {
+    const id = card.dataset.plan, b = card.querySelector(".buy");
+    card.classList.toggle("cur", id === p);
+    if (!b) return;
     b.classList.remove("cur");
-    if (p === k) { b.textContent = "Your current plan"; b.removeAttribute("href"); b.classList.add("cur"); }
-    else if (k === "pro" && p === "unlimited") { b.textContent = "Included in Unlimited"; b.removeAttribute("href"); b.classList.add("cur"); }
-    else if (planReady(k)) { b.textContent = p === "pro" ? "Upgrade to Unlimited" : `Get ${CONFIG.plans[k].name}`; b.href = CONFIG.plans[k].gumroadUrl; }
+    if (id === p) { b.textContent = "Your current plan"; b.removeAttribute("href"); b.classList.add("cur"); }
+    else if (buyUrl(planInfo(id))) { b.textContent = `Get ${planInfo(id).name}`; b.href = buyUrl(planInfo(id)); }
     else { b.textContent = "Coming soon"; b.removeAttribute("href"); }
   });
   $("licGo").disabled = !shopReady();
   if (!shopReady() && !on) $("licMsg").textContent = "Subscriptions open soon.";
   document.querySelectorAll(".pro-tag").forEach(t => { t.hidden = on; });
-  document.querySelectorAll(".unl-tag").forEach(t => { t.hidden = isUnlimited(); });
+  // MP3 is a paid feature: go back to WAV when the plan ends or the license is removed
+  if (!on && $("format").value === "mp3") $("format").value = "wav";
 }
-$("proPrice").textContent = CONFIG.plans.pro.price;
-$("unlPrice").textContent = CONFIG.plans.unlimited.price;
-$("upPrice").textContent = CONFIG.plans.pro.price;
-$("upPrice2").textContent = CONFIG.plans.unlimited.price;
-$("proChars").textContent = fmtN(CONFIG.plans.pro.charLimit);
-$("proVoices").textContent = CONFIG.plans.pro.myVoices;
 $("licGo").addEventListener("click", async () => {
   const key = $("licKey").value.trim();
   if (!key) { $("licMsg").textContent = "Paste your license key first."; return; }
   $("licGo").disabled = true;
   $("licMsg").textContent = "Checking your license…";
   try {
-    const { email, plan: k } = await verifyLicense(key, true);
-    pro = { key, email, plan: k, checked: Date.now() };
-    savePro();
+    const d = await api("activate", { key });
+    if (!d.ok) { $("licMsg").textContent = d.error; return; }
+    lic = { key, plan: d.plan }; saveLic();
+    bal = d; balError = "";
     $("licKey").value = "";
-    $("licMsg").textContent = `${CONFIG.plans[k].name} unlocked. Enjoy all 100 voices!`;
+    $("licMsg").textContent = `${planName()} activated: ${fmtN(d.left)} credits ready to use.`;
     renderAll();
-    toast(`${CONFIG.plans[k].name} unlocked`);
+    toast(`${planName()} activated`);
   } catch (err) {
     $("licMsg").textContent = err.message;
   } finally { $("licGo").disabled = !shopReady(); }
 });
-$("licOut").addEventListener("click", () => {
-  pro = null; savePro();
+$("licOut").addEventListener("click", async () => {
+  try { await api("deactivate"); } catch (e) { /* the key is removed from this browser anyway */ }
+  lic = null; saveLic(); bal = null;
   $("licMsg").textContent = "License removed from this browser.";
   if (!voiceAllowed(currentVoice())) state.voice = "af_heart";
   renderAll();
+  refreshBalance();
 });
-// Re-check the subscription once a day; keep the plan if Gumroad can't be reached
-(async () => {
-  if (!isPro() || !planReady(plan()) || Date.now() - (pro.checked || 0) < 864e5) return;
-  try {
-    await verifyLicense(pro.key, false, plan());
-    pro.checked = Date.now(); savePro();
-  } catch (err) {
-    if (err.offline) return;
-    pro = null; savePro();
-    if (!voiceAllowed(currentVoice())) state.voice = "af_heart";
-    renderAll();
-    toast("Your subscription has ended. You're back on the free plan.");
-  }
-})();
 
-const upsell = $("upsell");
-function needPro(text, need = "pro") {
-  $("upTitle").textContent = need === "unlimited" ? "This is an Unlimited feature" : "This is a Pro feature";
-  $("upText").textContent = text;
-  try { upsell.showModal(); } catch (e) { $("pricing").scrollIntoView({ behavior: "smooth" }); }
-  return false;
-}
-$("upClose").addEventListener("click", () => upsell.close());
-$("upGo").addEventListener("click", () => upsell.close());
-upsell.addEventListener("click", e => { if (e.target === upsell) upsell.close(); });
-const voiceAllowed = v => !!v && (v.type === "Original" || isPro());
+const voiceAllowed = v => !!v && (v.type === "Original" || isPaid());
 
 /* ---------- Saved settings ---------- */
 const KEY = "voiceStudio.v2";
@@ -398,13 +488,14 @@ try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { saved
 const state = {
   voice: saved.voice || "af_heart",
   favs: new Set(saved.favs || []),
+  recent: Array.isArray(saved.recent) ? saved.recent.filter(x => typeof x === "string").slice(0, 6) : [],
   mine: Array.isArray(saved.mine) ? saved.mine.filter(m => m && m.id && m.name && Array.isArray(m.mix)) : [],
   filter: { q: "", gender: "all", accent: "all", type: "all", fav: false }
 };
 function persist() {
   try {
     localStorage.setItem(KEY, JSON.stringify({
-      voice: state.voice, favs: [...state.favs], mine: state.mine,
+      voice: state.voice, favs: [...state.favs], recent: state.recent, mine: state.mine,
       script: $("script").value, speed: $("speed").value, gap: $("gap").value, format: $("format").value
     }));
   } catch (e) { /* storage unavailable */ }
@@ -439,9 +530,9 @@ $("templates").addEventListener("click", e => {
 script.value = saved.script != null ? saved.script : TEMPLATES["Shorts hook"];
 if (saved.speed) speed.value = saved.speed;
 if (saved.gap != null) gap.value = saved.gap;
-if (saved.format === "mp3" && isPro()) format.value = "mp3";
+if (saved.format === "mp3" && isPaid()) format.value = "mp3";
 format.addEventListener("change", () => {
-  if (format.value === "mp3" && !isPro()) { format.value = "wav"; needPro("MP3 download is part of Pro. Free voiceovers download as WAV."); }
+  if (format.value === "mp3" && !isPaid()) { format.value = "wav"; needPaid("MP3 download is part of every paid plan. Free voiceovers download as WAV."); }
   persist();
 });
 
@@ -450,9 +541,12 @@ function updateMeta() {
   const t = script.value.replace(/\[pause[^\]]*\]/gi, " ");
   const words = (t.match(/[\p{L}\p{N}'’]+/gu) || []).length;
   const len = spokenLen(script.value);
-  const lim = charLimit();
-  $("counts").textContent = `${fmtN(len)}${lim ? " / " + fmtN(lim) : ""} characters · ${words} words`;
-  $("counts").style.color = lim && len > lim ? "#d0384b" : "";
+  $("counts").textContent = `${fmtN(len)} characters · ${words} words`;
+  const short = bal && len > bal.left;
+  $("creditLine").textContent = bal
+    ? `This voiceover uses ${fmtN(len)} credits · ${fmtN(bal.left)} left this month`
+    : `This voiceover uses ${fmtN(len)} credits (1 credit = 1 character)`;
+  $("creditLine").classList.toggle("short", !!short);
   const est = words / 2.6 / +speed.value;
   $("estimate").textContent = words ? `≈ ${fmtTime(est)} of audio` : "";
   $("speedV").textContent = (+speed.value).toFixed(2) + "×";
@@ -467,8 +561,32 @@ function renderSelected() {
   $("selAv").style.background = v.gender === "Male" ? "var(--ink)" : "var(--mint)";
   $("selAv").style.color = v.gender === "Male" ? "var(--bg)" : "var(--mintInk)";
   $("selName").textContent = v.name;
-  $("selRecipe").textContent = `${v.gender} · ${v.accent} · ${v.recipe}`;
+  $("selRecipe").textContent = `${v.gender} · ${langLabel(v)} · ${v.recipe}`;
+  const l = LANG_BY_ACCENT[v.accent];
+  $("langHint").hidden = !(l && l.beta);
+  if (l && l.beta) $("langHint").textContent = `${l.flag} Write your script in ${l.label}. Voices in this language are in beta, so some words may sound off.`;
+  renderQuick();
 }
+
+// Quick picks under the selected voice: current, recent and saved voices, topped up with top picks
+const QUICK_DEFAULTS = ["af_heart", "af_bella", "bf_emma", "am_michael", "bm_george", "am_fenrir"];
+function renderQuick() {
+  const ids = [state.voice, ...state.recent, ...state.favs, ...QUICK_DEFAULTS];
+  const seen = new Set(), list = [];
+  for (const id of ids) {
+    const v = voiceById(id);
+    if (!v || seen.has(id) || !voiceAllowed(v)) continue;
+    seen.add(id); list.push(v);
+    if (list.length >= 8) break;
+  }
+  $("quickWrap").hidden = list.length < 2;
+  $("quick").innerHTML = list.map(v =>
+    `<button type="button" data-id="${esc(v.id)}" class="${v.id === state.voice ? "on" : ""}" aria-pressed="${v.id === state.voice}">${state.favs.has(v.id) ? "♥ " : ""}${esc(v.name)}</button>`).join("");
+}
+$("quick").addEventListener("click", e => {
+  const b = e.target.closest("button[data-id]");
+  if (b && b.dataset.id !== state.voice) selectVoice(b.dataset.id, false);
+});
 
 const setProg = (p, msg) => {
   $("prog").style.width = Math.round(Math.max(0, Math.min(1, p)) * 100) + "%";
@@ -495,7 +613,7 @@ async function toMp3(samples) {
   return new Blob(parts, { type: "audio/mpeg" });
 }
 async function encode(samples) {
-  return format.value === "mp3" && isPro() ? { blob: await toMp3(samples), ext: "mp3" } : { blob: toWav(samples), ext: "wav" };
+  return format.value === "mp3" && isPaid() ? { blob: await toMp3(samples), ext: "mp3" } : { blob: toWav(samples), ext: "wav" };
 }
 const fileName = (v, text, ext) => {
   const words = text.replace(/\[pause[^\]]*\]/gi, "").trim().split(/\s+/).slice(0, 5).join(" ");
@@ -533,20 +651,19 @@ const history = [];
 async function generate() {
   if (busy) return toast("Please wait, a voice is still being generated.");
   const v = currentVoice();
-  if (!voiceAllowed(v)) return needPro(`${v.name} is a Pro voice. The 28 original voices are free.`);
-  const lim = charLimit();
-  if (lim && spokenLen(script.value) > lim) {
-    return isPro()
-      ? needPro(`Pro voiceovers can be up to ${fmtN(lim)} characters. Unlimited removes the limit.`, "unlimited")
-      : needPro(`Free voiceovers can be up to ${fmtN(lim)} characters. Pro allows ${fmtN(CONFIG.plans.pro.charLimit)}, and Unlimited has no limit.`);
-  }
+  if (!voiceAllowed(v)) return needPaid(`${v.name} is a premium voice. All ${FREE_COUNT} original voices are free; paid plans unlock all ${VOICES.length}.`);
   if (!sentences(script.value.replace(/\[pause[^\]]*\]/gi, " ")).length) { setProg(0, "Write a script first."); script.focus(); return; }
+  const cost = spokenLen(script.value);
+  if (bal && cost > bal.left) return needCredits(cost);
   lockUI(true);
   const t0 = performance.now();
+  setProg(0.01, "Checking your credits…");
+  const spendId = await spendCredits(cost);
+  if (!spendId) { lockUI(false); return; }
   try {
     const base = await loadEngineWithBar(0.35);
     const all = await render(script.value, v, (d, t) => setProg(base + (1 - base) * (d / t), `Generating sentence ${d + 1} of ${t} with ${v.name}…`));
-    setProg(0.98, format.value === "mp3" && isPro() ? "Encoding MP3…" : "Saving…");
+    setProg(0.98, format.value === "mp3" && isPaid() ? "Encoding MP3…" : "Saving…");
     const { blob, ext } = await encode(all);
     const url = URL.createObjectURL(blob);
     const file = fileName(v, script.value, ext);
@@ -565,7 +682,8 @@ async function generate() {
     $("result").scrollIntoView({ behavior: "smooth", block: "nearest" });
   } catch (err) {
     console.error(err);
-    setProg(0, "Something went wrong: " + err.message);
+    setProg(0, "Something went wrong: " + err.message + " Your credits were returned.");
+    refundCredits(spendId);
     toast("Generation failed. See the message in the studio.");
   } finally { lockUI(false); }
 }
@@ -624,12 +742,18 @@ let batchFiles = [];
 const batchAudio = new Audio();
 batchAudio.setAttribute("playsinline", "");
 $("batchGo").addEventListener("click", async () => {
-  if (!isUnlimited()) return needPro("Batch generation is part of Unlimited: write many scripts and get one file for each, plus a ZIP of all of them.", "unlimited");
+  if (!isPaid()) return needPaid("Batch generation is part of every paid plan: write many scripts and get one file for each, plus a ZIP of all of them.");
   if (busy) return toast("Please wait, a voice is still being generated.");
   const v = currentVoice();
   const scripts = $("batchText").value.split(/^\s*-{3,}\s*$/m).map(x => x.trim()).filter(x => sentences(x.replace(/\[pause[^\]]*\]/gi, " ")).length);
   if (!scripts.length) { $("batchStatus").textContent = "Add at least one script."; return; }
+  if (!voiceAllowed(v)) return needPaid(`${v.name} is a premium voice.`);
+  const cost = scripts.reduce((n, x) => n + spokenLen(x), 0);
+  if (bal && cost > bal.left) return needCredits(cost);
   lockUI(true);
+  $("batchStatus").textContent = `Checking your credits (${fmtN(cost)} needed)…`;
+  const spendId = await spendCredits(cost);
+  if (!spendId) { $("batchStatus").textContent = ""; lockUI(false); return; }
   batchFiles.forEach(f => URL.revokeObjectURL(f.url));
   batchFiles = [];
   $("batchList").textContent = "";
@@ -648,7 +772,8 @@ $("batchGo").addEventListener("click", async () => {
     setProg(1, "Batch finished.");
   } catch (err) {
     console.error(err);
-    $("batchStatus").textContent = "Something went wrong: " + err.message;
+    $("batchStatus").textContent = "Something went wrong: " + err.message + " Your credits were returned.";
+    refundCredits(spendId);
   } finally { lockUI(false); }
 });
 $("batchZip").addEventListener("click", async () => {
@@ -693,7 +818,9 @@ async function preview(v, btn) {
       previewBusy = key;
       if (btn) { btn.disabled = true; btn.textContent = engineReady ? "…" : "Loading"; }
       if (!engineReady) toast("Loading the voice model for the first time (about 90 MB)…");
-      const audio = await synth(`Hi, I'm ${v.name}. This is how I sound in Voxover.`, v.mix, 1);
+      const lang = LANG_BY_CODE[[...v.mix].sort((a, b) => b[1] - a[1])[0][0][0]];
+      const hello = lang && lang.hello ? lang.hello(v.name) : `Hi, I'm ${v.name}. This is how I sound in Voxover.`;
+      const audio = await synth(hello, v.mix, 1);
       previewCache.set(key, URL.createObjectURL(toWav(audio)));
     }
     previewAudio.src = previewCache.get(key);
@@ -717,7 +844,7 @@ function matches(v) {
   if (f.accent !== "all" && v.accent !== f.accent) return false;
   if (f.type !== "all" && v.type !== f.type) return false;
   if (f.fav && !state.favs.has(v.id)) return false;
-  if (q && !`${v.name} ${v.gender} ${v.accent} ${v.type} ${v.recipe}`.toLowerCase().includes(q)) return false;
+  if (q && !`${v.name} ${v.gender} ${langText(v)} ${v.type} ${v.recipe}`.toLowerCase().includes(q)) return false;
   return true;
 }
 function card(v) {
@@ -725,13 +852,13 @@ function card(v) {
   const tag = v.top ? `<span class="tag top">Top pick</span><span class="tag">Free</span>`
     : v.type === "Original" ? `<span class="tag">Free</span>`
     : v.type === "Mine" ? `<span class="tag top">My voice</span>` : `<span class="tag">Blend</span>`;
-  const proTag = v.type !== "Original" && !isPro() ? `<span class="pro-tag">PRO</span>` : "";
+  const proTag = v.type !== "Original" && !isPaid() ? `<span class="pro-tag">PREMIUM</span>` : "";
   const mineBtns = v.type === "Mine" ? `<button data-act="export" aria-label="Export ${esc(v.name)}">Export</button><button data-act="delete" aria-label="Delete ${esc(v.name)}">Delete</button>` : "";
   return `
     <article class="vc ${v.gender}${on ? " on" : ""}" data-id="${esc(v.id)}">
       <div class="hd">
         <div class="av">${esc(v.name[0])}</div>
-        <div><div class="nm">${esc(v.name)}${proTag}</div><div class="note">${v.gender} · ${v.accent}</div></div>
+        <div><div class="nm">${esc(v.name)}${proTag}</div><div class="note">${v.gender} · ${esc(langLabel(v))}</div></div>
         <button class="fav" data-act="fav" aria-pressed="${state.favs.has(v.id)}" aria-label="Favorite ${esc(v.name)}">♥</button>
       </div>
       <div class="tags">${tag}</div>
@@ -743,10 +870,29 @@ function card(v) {
       ${mineBtns ? `<div class="ac">${mineBtns}</div>` : ""}
     </article>`;
 }
+// Voices are shown in groups (by accent and gender, then blends) instead of one long list
+const WORLD_LANGS = LANGS.filter(l => l.beta);
+const GROUP_ORDER = ["My voices", "🇺🇸 English (US) · Female", "🇺🇸 English (US) · Male", "🇬🇧 English (UK) · Female", "🇬🇧 English (UK) · Male",
+  ...WORLD_LANGS.map(l => `${l.flag} ${l.label}`), "English blends · Female", "English blends · Male"];
+const groupOf = v => {
+  if (v.type === "Mine") return "My voices";
+  if (v.type === "Blend") return `English blends · ${v.gender}`;
+  const l = LANG_BY_ACCENT[v.accent];
+  return l.beta ? `${l.flag} ${l.label}` : `${l.flag} ${l.label} · ${v.gender}`;
+};
+const groupBadge = name => name === "My voices" ? "" : name.includes("blends") ? (isPaid() ? "" : "Premium")
+  : WORLD_LANGS.some(l => name.endsWith(l.label)) ? "Free · Beta" : "Free";
+function grouped(list) {
+  const m = new Map(GROUP_ORDER.map(g => [g, []]));
+  list.forEach(v => m.get(groupOf(v)).push(v));
+  return [...m].filter(([, items]) => items.length);
+}
 function renderGrid() {
   const list = allVoices().filter(matches);
-  $("vCount").textContent = `Showing ${list.length} of ${allVoices().length} voices${isPro() ? "" : " · 28 free"}`;
-  $("grid").innerHTML = list.length ? list.map(card).join("") : `<div class="empty">No voices match these filters.</div>`;
+  $("vCount").textContent = `Showing ${list.length} of ${allVoices().length} voices${isPaid() ? "" : ` · ${FREE_COUNT} free`}`;
+  $("grid").innerHTML = list.length
+    ? grouped(list).map(([g, items]) => `<h3 class="g-hd">${esc(g)} <span class="note">${items.length}${groupBadge(g) ? " · " + groupBadge(g) : ""}</span></h3>${items.map(card).join("")}`).join("")
+    : `<div class="empty">No voices match these filters.</div>`;
   const mine = state.mine.map(mineVoice);
   $("myGrid").innerHTML = mine.length ? mine.map(card).join("") : `<div class="empty">Your saved voices will appear here.</div>`;
 }
@@ -762,6 +908,7 @@ function onCardClick(e) {
     state.favs.has(id) ? state.favs.delete(id) : state.favs.add(id);
     persist();
     renderGrid();
+    renderQuick();
   }
   if (act === "delete") {
     state.mine = state.mine.filter(m => m.id !== id);
@@ -781,13 +928,15 @@ $("grid").addEventListener("click", onCardClick);
 $("myGrid").addEventListener("click", onCardClick);
 function selectVoice(id, jump) {
   const v = voiceById(id);
-  if (!voiceAllowed(v)) return needPro(`${v.name} is a Pro voice. Pro unlocks all 100 voices and your own saved voices.`);
+  if (!voiceAllowed(v)) return needPaid(`${v.name} is a premium voice. Every paid plan unlocks all ${VOICES.length} voices and your own saved voices.`);
   state.voice = id;
+  state.recent = [id, ...state.recent.filter(x => x !== id)].slice(0, 6);
   persist();
   renderSelected();
   renderGrid();
   toast(`${v.name} selected`);
   if (jump) $("studio").scrollIntoView({ behavior: "smooth" });
+  return true;
 }
 $("q").addEventListener("input", e => { state.filter.q = e.target.value; renderGrid(); });
 $("fGender").addEventListener("click", e => {
@@ -804,6 +953,96 @@ $("fFav").addEventListener("click", e => {
   e.currentTarget.setAttribute("aria-pressed", state.filter.fav);
   e.currentTarget.classList.toggle("mint", state.filter.fav);
   renderGrid();
+});
+
+/* ---------- Voice picker (opens from the studio, no scrolling away) ---------- */
+const picker = $("picker");
+const pk = { tab: "all", gender: null, accent: null, q: "" };
+function pkMatches(v) {
+  if (pk.tab === "free" && v.type !== "Original") return false;
+  if (pk.tab === "pro" && v.type !== "Blend") return false;
+  if (pk.tab === "fav" && !state.favs.has(v.id)) return false;
+  if (pk.gender && v.gender !== pk.gender) return false;
+  if (pk.accent && v.accent !== pk.accent) return false;
+  const q = pk.q.trim().toLowerCase();
+  if (q && !`${v.name} ${v.gender} ${langText(v)} ${v.type} ${v.recipe}`.toLowerCase().includes(q)) return false;
+  return true;
+}
+function pkRow(v) {
+  const locked = !voiceAllowed(v), on = v.id === state.voice;
+  const l = LANG_BY_ACCENT[v.accent];
+  const sub = v.type === "Original"
+    ? `${v.top ? "Top pick · " : ""}${l.flag} ${l.label} · ${v.gender.toLowerCase()}${l.beta ? " · Beta" : ""}`
+    : `${langLabel(v)} · ${v.recipe}`;
+  return `<div class="pk-row ${v.gender}${on ? " on" : ""}${locked ? " locked" : ""}" data-id="${esc(v.id)}">
+    <button type="button" class="pk-main" data-act="pick" aria-label="${on ? "Selected: " : "Use "}${esc(v.name)}${locked ? " (premium)" : ""}">
+      <span class="av" aria-hidden="true">${esc(v.name[0])}</span>
+      <span class="pk-txt"><span class="nm">${esc(v.name)}${locked ? `<span class="pk-lock">PREMIUM</span>` : ""}</span><span class="note">${esc(sub)}</span></span>
+      ${on ? `<span class="pk-check" aria-hidden="true">✓</span>` : ""}
+    </button>
+    <button type="button" class="fav" data-act="fav" aria-pressed="${state.favs.has(v.id)}" aria-label="Save ${esc(v.name)}">♥</button>
+    <button type="button" class="pk-play" data-act="preview" aria-label="Listen to ${esc(v.name)}">▶</button>
+  </div>`;
+}
+function renderPicker() {
+  if (!picker.open) return;
+  const sections = [];
+  if (pk.tab === "all" && !pk.q.trim() && !pk.gender && !pk.accent) {
+    const rec = state.recent.map(voiceById).filter(v => v && voiceAllowed(v)).slice(0, 4);
+    if (rec.length) sections.push(["Recently used", "", rec]);
+  }
+  grouped(allVoices().filter(pkMatches)).forEach(([g, items]) => sections.push([g, groupBadge(g), items]));
+  $("pkList").innerHTML = sections.length
+    ? sections.map(([g, badge, items]) => `<div class="pk-group"><span>${esc(g)}</span><span>${items.length}${badge ? " · " + badge : ""}</span></div>${items.map(pkRow).join("")}`).join("")
+    : `<div class="empty" style="margin:16px 8px">${pk.tab === "fav" && !state.favs.size ? "Tap ♥ on any voice to keep it here." : "No voices match. Try another filter."}</div>`;
+}
+function openPicker() {
+  try { picker.showModal(); } catch (e) { $("voices").scrollIntoView({ behavior: "smooth" }); return; }
+  renderPicker();
+  const on = $("pkList").querySelector(".pk-row.on");
+  if (on && !state.recent.length) on.scrollIntoView({ block: "center" });
+}
+$("openPicker").addEventListener("click", openPicker);
+$("pkClose").addEventListener("click", () => picker.close());
+picker.addEventListener("click", e => { if (e.target === picker) picker.close(); });
+$("upGo").addEventListener("click", () => { if (picker.open) picker.close(); });
+$("pkQ").addEventListener("input", e => { pk.q = e.target.value; renderPicker(); });
+$("pkTabs").addEventListener("click", e => {
+  const b = e.target.closest("button[data-v]");
+  if (!b) return;
+  pk.tab = b.dataset.v;
+  $("pkTabs").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b));
+  $("pkList").scrollTop = 0;
+  renderPicker();
+});
+$("pkLangs").innerHTML = `<button type="button" data-k="accent" data-v="" aria-pressed="true">🌐 All</button>` +
+  [...LANGS, { accent: "Transatlantic", short: "Mixed English", flag: "🌍" }]
+    .map(l => `<button type="button" data-k="accent" data-v="${l.accent}" aria-pressed="false">${l.flag} ${l.short}</button>`).join("");
+$("fAccent").innerHTML = `<option value="all">All languages</option>` +
+  LANGS.map(l => `<option value="${l.accent}">${l.flag} ${l.label}</option>`).join("") + `<option value="Transatlantic">🌍 Mixed English (blends)</option>`;
+function onChip(e) {
+  const b = e.target.closest("button[data-k]");
+  if (!b) return;
+  const k = b.dataset.k, v = (pk[k] === b.dataset.v ? null : b.dataset.v) || null;
+  pk[k] = v;
+  e.currentTarget.querySelectorAll(`button[data-k="${k}"]`).forEach(x => x.setAttribute("aria-pressed", x.dataset.v === (v || "")));
+  $("pkList").scrollTop = 0;
+  renderPicker();
+}
+$("pkChips").addEventListener("click", onChip);
+$("pkLangs").addEventListener("click", onChip);
+$("pkList").addEventListener("click", e => {
+  const b = e.target.closest("button[data-act]");
+  if (!b) return;
+  const id = b.closest(".pk-row").dataset.id, v = voiceById(id);
+  if (!v) return;
+  const act = b.dataset.act;
+  if (act === "preview") preview(v, b);
+  if (act === "pick") { if (selectVoice(id, false)) picker.close(); }
+  if (act === "fav") {
+    state.favs.has(id) ? state.favs.delete(id) : state.favs.add(id);
+    persist(); renderPicker(); renderGrid(); renderQuick();
+  }
 });
 
 /* ---------- My voices: creator (Pro) ---------- */
@@ -835,8 +1074,7 @@ function addMine(name, mix) {
   return id;
 }
 $("cSave").addEventListener("click", () => {
-  if (!isPro()) return needPro("Saving your own voices is part of Pro and Unlimited. You can still preview any blend for free.");
-  if (voiceLimit() && state.mine.length >= voiceLimit()) return needPro(`Pro can save up to ${voiceLimit()} voices. Unlimited saves as many as you like.`, "unlimited");
+  if (!isPaid()) return needPaid("Saving your own voices is part of every paid plan. You can still preview any blend for free.");
   const mix = creatorMix();
   if (!mix.length) return toast("Turn up at least one voice.");
   const name = $("cName").value.trim();
@@ -851,8 +1089,7 @@ $("importFile").addEventListener("change", async e => {
   const f = e.target.files[0];
   e.target.value = "";
   if (!f) return;
-  if (!isPro()) return needPro("Importing voices is part of Pro and Unlimited.");
-  if (voiceLimit() && state.mine.length >= voiceLimit()) return needPro(`Pro can save up to ${voiceLimit()} voices. Unlimited saves as many as you like.`, "unlimited");
+  if (!isPaid()) return needPaid("Importing voices is part of every paid plan.");
   try {
     const d = JSON.parse(await f.text());
     const ids = new Set(ORIGINALS.map(o => o[0]));
@@ -866,11 +1103,15 @@ $("importFile").addEventListener("change", async e => {
 
 /* ---------- Start ---------- */
 function renderAll() {
-  renderPro();
+  renderPlan();
   renderSelected();
   renderGrid();
-  updateMeta();
+  renderPicker();
+  renderCredits();
 }
 if (!voiceAllowed(voiceById(state.voice))) state.voice = "af_heart";
 updateCreator();
 renderAll();
+refreshBalance();
+// Pick up credits spent in another tab when the person comes back
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !busy) refreshBalance(); });
