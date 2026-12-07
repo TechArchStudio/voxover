@@ -9,7 +9,7 @@ Live: https://voice-studio.slhxbl.workers.dev/
 - `worker.js` – speech engine (Kokoro-82M via [kokoro-js](https://www.npmjs.com/package/kokoro-js), plus espeak-ng phonemes for non-English voices) running in a background thread
 - `server.js` – Cloudflare Worker: serves the site and the credit API (balances in Workers KV)
 - `config.js` – plans, prices, credits and Gumroad settings (used by both the site and the server)
-- `wrangler.jsonc` – Cloudflare settings (Worker name, KV binding `CREDITS`)
+- `wrangler.jsonc` – Cloudflare settings (Worker name `voxover`, which must match the Worker name in Cloudflare, and KV binding `CREDITS`)
 
 ## Credits
 

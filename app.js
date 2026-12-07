@@ -449,6 +449,8 @@ function renderPlan() {
   $("licGo").disabled = !shopReady();
   if (!shopReady() && !on) $("licMsg").textContent = "Subscriptions open soon.";
   document.querySelectorAll(".pro-tag").forEach(t => { t.hidden = on; });
+  // MP3 is a paid feature: go back to WAV when the plan ends or the license is removed
+  if (!on && $("format").value === "mp3") $("format").value = "wav";
 }
 $("licGo").addEventListener("click", async () => {
   const key = $("licKey").value.trim();
