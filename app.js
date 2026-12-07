@@ -301,49 +301,133 @@ function buildPlan(text, gap) {
   return out;
 }
 
-/* ---------- Plans: Free, Pro, Unlimited (Gumroad licenses) ---------- */
-const PRO_KEY = "voiceStudio.pro";
-let pro = null;
-try { pro = JSON.parse(localStorage.getItem(PRO_KEY) || "null"); } catch (e) { pro = null; }
-const plan = () => (pro && pro.key) ? (pro.plan === "unlimited" ? "unlimited" : "pro") : "free";
-const isPro = () => plan() !== "free";
-const isUnlimited = () => plan() === "unlimited";
-const planName = () => isPro() ? CONFIG.plans[plan()].name : "Free";
-const charLimit = () => isPro() ? CONFIG.plans[plan()].charLimit : CONFIG.freeCharLimit;
-const voiceLimit = () => isPro() ? CONFIG.plans[plan()].myVoices : 0;
-const planReady = k => !!(CONFIG.plans[k].gumroadProductId && CONFIG.plans[k].gumroadUrl);
-const shopReady = () => planReady("pro") || planReady("unlimited");
-const fmtN = n => n.toLocaleString("en-US");
+/* ---------- Plans and credits (1 credit = 1 character; balances live on the credit server, server.js) ---------- */
+const LIC_KEY = "voiceStudio.license", DEV_KEY = "voiceStudio.device";
+try { localStorage.removeItem("voiceStudio.pro"); } catch (e) { /* old Pro/Unlimited license format */ }
+const DEVICE_RE = /^[A-Za-z0-9-]{16,64}$/;
+let device = "";
+try { device = localStorage.getItem(DEV_KEY) || ""; } catch (e) { device = ""; }
+if (!DEVICE_RE.test(device)) {
+  device = self.crypto && crypto.randomUUID ? crypto.randomUUID()
+    : Array.from({ length: 32 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
+  try { localStorage.setItem(DEV_KEY, device); } catch (e) { /* storage unavailable */ }
+}
+let lic = null;
+try { lic = JSON.parse(localStorage.getItem(LIC_KEY) || "null"); } catch (e) { lic = null; }
+let bal = null;        // last balance from the server: { plan, limit, used, left, resetsAt }
+let balError = "";
+const fmtN = n => Math.round(n).toLocaleString("en-US");
+const planInfo = id => CONFIG.plans.find(p => p.id === id) || null;
+const plan = () => (lic && lic.key) ? (lic.plan || "starter") : "free";
+const isPaid = () => plan() !== "free";
+const planName = () => isPaid() ? (planInfo(plan()) || { name: "Paid" }).name : "Free";
+const buyUrl = p => (p && p.url) || CONFIG.gumroadUrl;
+const shopReady = () => !!(CONFIG.gumroadUrl || CONFIG.plans.some(p => p.url));
+const minutesOf = credits => { const m = credits / 900; return m < 90 ? `≈ ${Math.max(1, Math.round(m))} min of audio` : `≈ ${Math.round(m / 60)} hours of audio`; };
+const resetDate = () => bal && bal.resetsAt ? new Date(bal.resetsAt).toLocaleDateString("en-US", { month: "long", day: "numeric" }) : "the 1st of next month";
+function saveLic() {
+  try { lic ? localStorage.setItem(LIC_KEY, JSON.stringify(lic)) : localStorage.removeItem(LIC_KEY); } catch (e) { /* storage unavailable */ }
+}
 
-async function verifyOne(productId, key, increment) {
-  const body = new URLSearchParams({ product_id: productId, license_key: key.trim(), increment_uses_count: increment ? "true" : "false" });
+async function api(path, body = {}) {
+  const payload = { device, ...(lic && lic.key ? { key: lic.key } : {}), ...body };
   let r;
-  try { r = await fetch("https://api.gumroad.com/v2/licenses/verify", { method: "POST", body }); }
-  catch (e) { const err = new Error("Could not reach Gumroad. Check your connection and try again."); err.offline = true; throw err; }
-  const d = await r.json().catch(() => ({}));
-  if (!d.success) { const err = new Error(d.message || "That license key was not found."); err.notFound = true; throw err; }
-  const p = d.purchase || {};
-  if (p.refunded || p.chargebacked) throw new Error("This purchase was refunded, so the plan is not active.");
-  if (p.subscription_ended_at || p.subscription_failed_at) throw new Error("This subscription is no longer active. Renew it on Gumroad to use it again.");
-  if (increment && d.uses > CONFIG.maxDevices) throw new Error(`This key is already active on ${CONFIG.maxDevices} devices. Remove it from another browser, or contact support.`);
-  return { email: p.email || "" };
-}
-// Tries the Unlimited product first, then Pro, so one box works for both plans
-async function verifyLicense(key, increment, only) {
-  let last = null;
-  for (const k of only ? [only] : ["unlimited", "pro"]) {
-    const id = CONFIG.plans[k].gumroadProductId;
-    if (!id) continue;
-    try { return { ...(await verifyOne(id, key, increment)), plan: k }; }
-    catch (e) { if (!e.notFound) throw e; last = e; }
+  try {
+    r = await fetch(`${CONFIG.apiBase || ""}/api/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+  } catch (e) {
+    const err = new Error("Could not reach the credit server. Check your connection and try again."); err.offline = true; throw err;
   }
-  throw last || new Error("That license key was not found.");
+  const d = await r.json().catch(() => ({ ok: false, error: r.status === 404 || r.status === 405 ? "Credits are not available on this address. Open Voxover from its main address." : "The credit server had a problem. Try again." }));
+  d.status = r.status;
+  // The license was removed or the subscription ended: fall back to the free plan in this browser
+  if ((d.license === "inactive" || d.license === "ended") && lic) {
+    lic = null; saveLic(); renderPlan();
+    toast(d.error);
+  }
+  return d;
 }
-function savePro() {
-  try { pro ? localStorage.setItem(PRO_KEY, JSON.stringify(pro)) : localStorage.removeItem(PRO_KEY); } catch (e) { /* storage unavailable */ }
+async function refreshBalance() {
+  try {
+    let d = await api("balance");
+    if (!d.ok && d.license) d = await api("balance");
+    if (d.ok) { bal = d; balError = ""; if (lic && d.plan !== "free" && lic.plan !== d.plan) { lic.plan = d.plan; saveLic(); renderPlan(); } }
+    else balError = d.error;
+  } catch (e) { balError = e.message; }
+  renderCredits();
 }
-function renderPro() {
-  const on = isPro(), p = plan();
+function renderCredits() {
+  const pill = $("credits");
+  if (bal) {
+    pill.textContent = `${fmtN(bal.left)} credits`;
+    pill.title = `${fmtN(bal.left)} of ${fmtN(bal.limit)} credits left this month (${planName()} plan). Resets on ${resetDate()}.`;
+    pill.classList.toggle("low", bal.left < Math.min(200, bal.limit * 0.1));
+  } else {
+    pill.textContent = balError ? "Credits offline" : "Credits…";
+    pill.title = balError || "Loading your credits";
+  }
+  updateMeta();
+}
+
+// Asks for more credits or a paid feature
+const upsell = $("upsell");
+function showUpsell(title, text) {
+  $("upTitle").textContent = title;
+  $("upText").textContent = text;
+  try { upsell.showModal(); } catch (e) { $("pricing").scrollIntoView({ behavior: "smooth" }); }
+  return false;
+}
+const needPaid = text => showUpsell("Included in every paid plan", text);
+function needCredits(n) {
+  const left = bal ? bal.left : 0;
+  return showUpsell("Not enough credits",
+    `This needs ${fmtN(n)} credits and you have ${fmtN(left)} left this month. ` +
+    (isPaid() ? `Move to a bigger plan for more credits, or wait until ${resetDate()} when your credits renew.`
+      : `Paid plans start at ${CONFIG.plans[0].price} a month for ${fmtN(CONFIG.plans[0].credits)} credits, or wait until ${resetDate()} for ${fmtN(CONFIG.freeCredits)} new free credits.`));
+}
+$("upClose").addEventListener("click", () => upsell.close());
+$("upGo").addEventListener("click", () => upsell.close());
+upsell.addEventListener("click", e => { if (e.target === upsell) upsell.close(); });
+
+// Takes credits before a voiceover is made; returns a spend ID (refund it if generation fails) or null
+async function spendCredits(n) {
+  let d;
+  try { d = await api("spend", { credits: n }); }
+  catch (e) { setProg(0, e.message); return null; }
+  if (!d.ok && d.license) {
+    try { d = await api("spend", { credits: n }); } catch (e) { setProg(0, e.message); return null; }
+  }
+  if (d.ok) { bal = d; renderCredits(); return d.spendId; }
+  if (d.status === 402) { bal = { ...bal, ...d }; renderCredits(); needCredits(n); return null; }
+  setProg(0, d.error || "Could not check your credits.");
+  return null;
+}
+function refundCredits(id) {
+  if (id) api("refund", { spendId: id }).then(refreshBalance, refreshBalance);
+}
+
+/* Pricing cards are built from config.js */
+$("plans").innerHTML = `
+  <div class="card plan" data-plan="free">
+    <h3>Free</h3>
+    <div class="price">$0 <small>forever</small></div>
+    <div class="cr"><b>${fmtN(CONFIG.freeCredits)}</b> credits / month<span class="note">${minutesOf(CONFIG.freeCredits)}</span></div>
+    <ul><li>${FREE_COUNT} original voices in 6 languages</li><li>WAV download</li><li>No sign-up, runs in your browser</li></ul>
+    <a class="btn" href="#studio">Start for free</a>
+  </div>` + CONFIG.plans.map(p => `
+  <div class="card plan${p.popular ? " pop" : ""}" data-plan="${p.id}">
+    ${p.popular ? `<div class="badge">Most popular</div>` : ""}
+    <h3>${p.name}</h3>
+    <div class="price">${p.price} <small>/ month</small></div>
+    <div class="cr"><b>${fmtN(p.credits)}</b> credits / month<span class="note">${minutesOf(p.credits)}</span></div>
+    <ul><li>All ${VOICES.length} voices, including 72 blends</li><li>MP3 and WAV download</li><li>Batch generation + ZIP</li><li>Save your own voices</li></ul>
+    <a class="btn buy" data-buy="${p.id}" target="_blank" rel="noopener">Get ${p.name}</a>
+  </div>`).join("");
+
+$("upPlans").innerHTML = CONFIG.plans.map(p => `<b>${p.name}</b> ${p.price}/month · ${fmtN(p.credits)} credits`).join("<br>") +
+  `<br><span class="note">Every paid plan unlocks all ${VOICES.length} voices, MP3, batch and saved voices.</span>`;
+
+function renderPlan() {
+  const on = isPaid(), p = plan();
   const gp = $("goPro");
   gp.textContent = on ? `${planName()} ✓` : "Upgrade";
   gp.classList.toggle("is-pro", on);
@@ -351,76 +435,49 @@ function renderPro() {
   $("licActive").hidden = !on;
   $("licTitle").textContent = on ? `${planName()} is active` : "Already subscribed?";
   $("licNote").textContent = on
-    ? `${planName()} is unlocked in this browser${pro.email ? " for " + pro.email : ""}. Manage or cancel your membership from your Gumroad receipt email.`
-    : "Paste the license key from your Gumroad receipt email to unlock your plan in this browser.";
-  [["pro", "buyPro"], ["unlimited", "buyUnl"]].forEach(([k, id]) => {
-    const b = $(id);
+    ? `Your ${planName()} plan is active in this browser${bal && bal.email ? " for " + bal.email : ""}. Manage, change or cancel it from your Gumroad receipt email.`
+    : "Paste the license key from your Gumroad receipt email to use your plan's credits in this browser.";
+  document.querySelectorAll("#plans .plan").forEach(card => {
+    const id = card.dataset.plan, b = card.querySelector(".buy");
+    card.classList.toggle("cur", id === p);
+    if (!b) return;
     b.classList.remove("cur");
-    if (p === k) { b.textContent = "Your current plan"; b.removeAttribute("href"); b.classList.add("cur"); }
-    else if (k === "pro" && p === "unlimited") { b.textContent = "Included in Unlimited"; b.removeAttribute("href"); b.classList.add("cur"); }
-    else if (planReady(k)) { b.textContent = p === "pro" ? "Upgrade to Unlimited" : `Get ${CONFIG.plans[k].name}`; b.href = CONFIG.plans[k].gumroadUrl; }
+    if (id === p) { b.textContent = "Your current plan"; b.removeAttribute("href"); b.classList.add("cur"); }
+    else if (buyUrl(planInfo(id))) { b.textContent = `Get ${planInfo(id).name}`; b.href = buyUrl(planInfo(id)); }
     else { b.textContent = "Coming soon"; b.removeAttribute("href"); }
   });
   $("licGo").disabled = !shopReady();
   if (!shopReady() && !on) $("licMsg").textContent = "Subscriptions open soon.";
   document.querySelectorAll(".pro-tag").forEach(t => { t.hidden = on; });
-  document.querySelectorAll(".unl-tag").forEach(t => { t.hidden = isUnlimited(); });
 }
-$("proPrice").textContent = CONFIG.plans.pro.price;
-$("unlPrice").textContent = CONFIG.plans.unlimited.price;
-$("upPrice").textContent = CONFIG.plans.pro.price;
-$("upPrice2").textContent = CONFIG.plans.unlimited.price;
-$("proChars").textContent = fmtN(CONFIG.plans.pro.charLimit);
-$("proVoices").textContent = CONFIG.plans.pro.myVoices;
 $("licGo").addEventListener("click", async () => {
   const key = $("licKey").value.trim();
   if (!key) { $("licMsg").textContent = "Paste your license key first."; return; }
   $("licGo").disabled = true;
   $("licMsg").textContent = "Checking your license…";
   try {
-    const { email, plan: k } = await verifyLicense(key, true);
-    pro = { key, email, plan: k, checked: Date.now() };
-    savePro();
+    const d = await api("activate", { key });
+    if (!d.ok) { $("licMsg").textContent = d.error; return; }
+    lic = { key, plan: d.plan }; saveLic();
+    bal = d; balError = "";
     $("licKey").value = "";
-    $("licMsg").textContent = `${CONFIG.plans[k].name} unlocked. Enjoy all ${VOICES.length} voices!`;
+    $("licMsg").textContent = `${planName()} activated: ${fmtN(d.left)} credits ready to use.`;
     renderAll();
-    toast(`${CONFIG.plans[k].name} unlocked`);
+    toast(`${planName()} activated`);
   } catch (err) {
     $("licMsg").textContent = err.message;
   } finally { $("licGo").disabled = !shopReady(); }
 });
-$("licOut").addEventListener("click", () => {
-  pro = null; savePro();
+$("licOut").addEventListener("click", async () => {
+  try { await api("deactivate"); } catch (e) { /* the key is removed from this browser anyway */ }
+  lic = null; saveLic(); bal = null;
   $("licMsg").textContent = "License removed from this browser.";
   if (!voiceAllowed(currentVoice())) state.voice = "af_heart";
   renderAll();
+  refreshBalance();
 });
-// Re-check the subscription once a day; keep the plan if Gumroad can't be reached
-(async () => {
-  if (!isPro() || !planReady(plan()) || Date.now() - (pro.checked || 0) < 864e5) return;
-  try {
-    await verifyLicense(pro.key, false, plan());
-    pro.checked = Date.now(); savePro();
-  } catch (err) {
-    if (err.offline) return;
-    pro = null; savePro();
-    if (!voiceAllowed(currentVoice())) state.voice = "af_heart";
-    renderAll();
-    toast("Your subscription has ended. You're back on the free plan.");
-  }
-})();
 
-const upsell = $("upsell");
-function needPro(text, need = "pro") {
-  $("upTitle").textContent = need === "unlimited" ? "This is an Unlimited feature" : "This is a Pro feature";
-  $("upText").textContent = text;
-  try { upsell.showModal(); } catch (e) { $("pricing").scrollIntoView({ behavior: "smooth" }); }
-  return false;
-}
-$("upClose").addEventListener("click", () => upsell.close());
-$("upGo").addEventListener("click", () => upsell.close());
-upsell.addEventListener("click", e => { if (e.target === upsell) upsell.close(); });
-const voiceAllowed = v => !!v && (v.type === "Original" || isPro());
+const voiceAllowed = v => !!v && (v.type === "Original" || isPaid());
 
 /* ---------- Saved settings ---------- */
 const KEY = "voiceStudio.v2";
@@ -471,9 +528,9 @@ $("templates").addEventListener("click", e => {
 script.value = saved.script != null ? saved.script : TEMPLATES["Shorts hook"];
 if (saved.speed) speed.value = saved.speed;
 if (saved.gap != null) gap.value = saved.gap;
-if (saved.format === "mp3" && isPro()) format.value = "mp3";
+if (saved.format === "mp3" && isPaid()) format.value = "mp3";
 format.addEventListener("change", () => {
-  if (format.value === "mp3" && !isPro()) { format.value = "wav"; needPro("MP3 download is part of Pro. Free voiceovers download as WAV."); }
+  if (format.value === "mp3" && !isPaid()) { format.value = "wav"; needPaid("MP3 download is part of every paid plan. Free voiceovers download as WAV."); }
   persist();
 });
 
@@ -482,9 +539,12 @@ function updateMeta() {
   const t = script.value.replace(/\[pause[^\]]*\]/gi, " ");
   const words = (t.match(/[\p{L}\p{N}'’]+/gu) || []).length;
   const len = spokenLen(script.value);
-  const lim = charLimit();
-  $("counts").textContent = `${fmtN(len)}${lim ? " / " + fmtN(lim) : ""} characters · ${words} words`;
-  $("counts").style.color = lim && len > lim ? "#d0384b" : "";
+  $("counts").textContent = `${fmtN(len)} characters · ${words} words`;
+  const short = bal && len > bal.left;
+  $("creditLine").textContent = bal
+    ? `This voiceover uses ${fmtN(len)} credits · ${fmtN(bal.left)} left this month`
+    : `This voiceover uses ${fmtN(len)} credits (1 credit = 1 character)`;
+  $("creditLine").classList.toggle("short", !!short);
   const est = words / 2.6 / +speed.value;
   $("estimate").textContent = words ? `≈ ${fmtTime(est)} of audio` : "";
   $("speedV").textContent = (+speed.value).toFixed(2) + "×";
@@ -551,7 +611,7 @@ async function toMp3(samples) {
   return new Blob(parts, { type: "audio/mpeg" });
 }
 async function encode(samples) {
-  return format.value === "mp3" && isPro() ? { blob: await toMp3(samples), ext: "mp3" } : { blob: toWav(samples), ext: "wav" };
+  return format.value === "mp3" && isPaid() ? { blob: await toMp3(samples), ext: "mp3" } : { blob: toWav(samples), ext: "wav" };
 }
 const fileName = (v, text, ext) => {
   const words = text.replace(/\[pause[^\]]*\]/gi, "").trim().split(/\s+/).slice(0, 5).join(" ");
@@ -589,20 +649,19 @@ const history = [];
 async function generate() {
   if (busy) return toast("Please wait, a voice is still being generated.");
   const v = currentVoice();
-  if (!voiceAllowed(v)) return needPro(`${v.name} is a Pro voice. All ${FREE_COUNT} original voices are free.`);
-  const lim = charLimit();
-  if (lim && spokenLen(script.value) > lim) {
-    return isPro()
-      ? needPro(`Pro voiceovers can be up to ${fmtN(lim)} characters. Unlimited removes the limit.`, "unlimited")
-      : needPro(`Free voiceovers can be up to ${fmtN(lim)} characters. Pro allows ${fmtN(CONFIG.plans.pro.charLimit)}, and Unlimited has no limit.`);
-  }
+  if (!voiceAllowed(v)) return needPaid(`${v.name} is a premium voice. All ${FREE_COUNT} original voices are free; paid plans unlock all ${VOICES.length}.`);
   if (!sentences(script.value.replace(/\[pause[^\]]*\]/gi, " ")).length) { setProg(0, "Write a script first."); script.focus(); return; }
+  const cost = spokenLen(script.value);
+  if (bal && cost > bal.left) return needCredits(cost);
   lockUI(true);
   const t0 = performance.now();
+  setProg(0.01, "Checking your credits…");
+  const spendId = await spendCredits(cost);
+  if (!spendId) { lockUI(false); return; }
   try {
     const base = await loadEngineWithBar(0.35);
     const all = await render(script.value, v, (d, t) => setProg(base + (1 - base) * (d / t), `Generating sentence ${d + 1} of ${t} with ${v.name}…`));
-    setProg(0.98, format.value === "mp3" && isPro() ? "Encoding MP3…" : "Saving…");
+    setProg(0.98, format.value === "mp3" && isPaid() ? "Encoding MP3…" : "Saving…");
     const { blob, ext } = await encode(all);
     const url = URL.createObjectURL(blob);
     const file = fileName(v, script.value, ext);
@@ -621,7 +680,8 @@ async function generate() {
     $("result").scrollIntoView({ behavior: "smooth", block: "nearest" });
   } catch (err) {
     console.error(err);
-    setProg(0, "Something went wrong: " + err.message);
+    setProg(0, "Something went wrong: " + err.message + " Your credits were returned.");
+    refundCredits(spendId);
     toast("Generation failed. See the message in the studio.");
   } finally { lockUI(false); }
 }
@@ -680,12 +740,18 @@ let batchFiles = [];
 const batchAudio = new Audio();
 batchAudio.setAttribute("playsinline", "");
 $("batchGo").addEventListener("click", async () => {
-  if (!isUnlimited()) return needPro("Batch generation is part of Unlimited: write many scripts and get one file for each, plus a ZIP of all of them.", "unlimited");
+  if (!isPaid()) return needPaid("Batch generation is part of every paid plan: write many scripts and get one file for each, plus a ZIP of all of them.");
   if (busy) return toast("Please wait, a voice is still being generated.");
   const v = currentVoice();
   const scripts = $("batchText").value.split(/^\s*-{3,}\s*$/m).map(x => x.trim()).filter(x => sentences(x.replace(/\[pause[^\]]*\]/gi, " ")).length);
   if (!scripts.length) { $("batchStatus").textContent = "Add at least one script."; return; }
+  if (!voiceAllowed(v)) return needPaid(`${v.name} is a premium voice.`);
+  const cost = scripts.reduce((n, x) => n + spokenLen(x), 0);
+  if (bal && cost > bal.left) return needCredits(cost);
   lockUI(true);
+  $("batchStatus").textContent = `Checking your credits (${fmtN(cost)} needed)…`;
+  const spendId = await spendCredits(cost);
+  if (!spendId) { $("batchStatus").textContent = ""; lockUI(false); return; }
   batchFiles.forEach(f => URL.revokeObjectURL(f.url));
   batchFiles = [];
   $("batchList").textContent = "";
@@ -704,7 +770,8 @@ $("batchGo").addEventListener("click", async () => {
     setProg(1, "Batch finished.");
   } catch (err) {
     console.error(err);
-    $("batchStatus").textContent = "Something went wrong: " + err.message;
+    $("batchStatus").textContent = "Something went wrong: " + err.message + " Your credits were returned.";
+    refundCredits(spendId);
   } finally { lockUI(false); }
 });
 $("batchZip").addEventListener("click", async () => {
@@ -783,7 +850,7 @@ function card(v) {
   const tag = v.top ? `<span class="tag top">Top pick</span><span class="tag">Free</span>`
     : v.type === "Original" ? `<span class="tag">Free</span>`
     : v.type === "Mine" ? `<span class="tag top">My voice</span>` : `<span class="tag">Blend</span>`;
-  const proTag = v.type !== "Original" && !isPro() ? `<span class="pro-tag">PRO</span>` : "";
+  const proTag = v.type !== "Original" && !isPaid() ? `<span class="pro-tag">PREMIUM</span>` : "";
   const mineBtns = v.type === "Mine" ? `<button data-act="export" aria-label="Export ${esc(v.name)}">Export</button><button data-act="delete" aria-label="Delete ${esc(v.name)}">Delete</button>` : "";
   return `
     <article class="vc ${v.gender}${on ? " on" : ""}" data-id="${esc(v.id)}">
@@ -811,7 +878,7 @@ const groupOf = v => {
   const l = LANG_BY_ACCENT[v.accent];
   return l.beta ? `${l.flag} ${l.label}` : `${l.flag} ${l.label} · ${v.gender}`;
 };
-const groupBadge = name => name === "My voices" ? "" : name.includes("blends") ? (isPro() ? "" : "Pro")
+const groupBadge = name => name === "My voices" ? "" : name.includes("blends") ? (isPaid() ? "" : "Premium")
   : WORLD_LANGS.some(l => name.endsWith(l.label)) ? "Free · Beta" : "Free";
 function grouped(list) {
   const m = new Map(GROUP_ORDER.map(g => [g, []]));
@@ -820,7 +887,7 @@ function grouped(list) {
 }
 function renderGrid() {
   const list = allVoices().filter(matches);
-  $("vCount").textContent = `Showing ${list.length} of ${allVoices().length} voices${isPro() ? "" : ` · ${FREE_COUNT} free`}`;
+  $("vCount").textContent = `Showing ${list.length} of ${allVoices().length} voices${isPaid() ? "" : ` · ${FREE_COUNT} free`}`;
   $("grid").innerHTML = list.length
     ? grouped(list).map(([g, items]) => `<h3 class="g-hd">${esc(g)} <span class="note">${items.length}${groupBadge(g) ? " · " + groupBadge(g) : ""}</span></h3>${items.map(card).join("")}`).join("")
     : `<div class="empty">No voices match these filters.</div>`;
@@ -859,7 +926,7 @@ $("grid").addEventListener("click", onCardClick);
 $("myGrid").addEventListener("click", onCardClick);
 function selectVoice(id, jump) {
   const v = voiceById(id);
-  if (!voiceAllowed(v)) return needPro(`${v.name} is a Pro voice. Pro unlocks all ${VOICES.length} voices and your own saved voices.`);
+  if (!voiceAllowed(v)) return needPaid(`${v.name} is a premium voice. Every paid plan unlocks all ${VOICES.length} voices and your own saved voices.`);
   state.voice = id;
   state.recent = [id, ...state.recent.filter(x => x !== id)].slice(0, 6);
   persist();
@@ -906,9 +973,9 @@ function pkRow(v) {
     ? `${v.top ? "Top pick · " : ""}${l.flag} ${l.label} · ${v.gender.toLowerCase()}${l.beta ? " · Beta" : ""}`
     : `${langLabel(v)} · ${v.recipe}`;
   return `<div class="pk-row ${v.gender}${on ? " on" : ""}${locked ? " locked" : ""}" data-id="${esc(v.id)}">
-    <button type="button" class="pk-main" data-act="pick" aria-label="${on ? "Selected: " : "Use "}${esc(v.name)}${locked ? " (Pro)" : ""}">
+    <button type="button" class="pk-main" data-act="pick" aria-label="${on ? "Selected: " : "Use "}${esc(v.name)}${locked ? " (premium)" : ""}">
       <span class="av" aria-hidden="true">${esc(v.name[0])}</span>
-      <span class="pk-txt"><span class="nm">${esc(v.name)}${locked ? `<span class="pk-lock">PRO</span>` : ""}</span><span class="note">${esc(sub)}</span></span>
+      <span class="pk-txt"><span class="nm">${esc(v.name)}${locked ? `<span class="pk-lock">PREMIUM</span>` : ""}</span><span class="note">${esc(sub)}</span></span>
       ${on ? `<span class="pk-check" aria-hidden="true">✓</span>` : ""}
     </button>
     <button type="button" class="fav" data-act="fav" aria-pressed="${state.favs.has(v.id)}" aria-label="Save ${esc(v.name)}">♥</button>
@@ -1005,8 +1072,7 @@ function addMine(name, mix) {
   return id;
 }
 $("cSave").addEventListener("click", () => {
-  if (!isPro()) return needPro("Saving your own voices is part of Pro and Unlimited. You can still preview any blend for free.");
-  if (voiceLimit() && state.mine.length >= voiceLimit()) return needPro(`Pro can save up to ${voiceLimit()} voices. Unlimited saves as many as you like.`, "unlimited");
+  if (!isPaid()) return needPaid("Saving your own voices is part of every paid plan. You can still preview any blend for free.");
   const mix = creatorMix();
   if (!mix.length) return toast("Turn up at least one voice.");
   const name = $("cName").value.trim();
@@ -1021,8 +1087,7 @@ $("importFile").addEventListener("change", async e => {
   const f = e.target.files[0];
   e.target.value = "";
   if (!f) return;
-  if (!isPro()) return needPro("Importing voices is part of Pro and Unlimited.");
-  if (voiceLimit() && state.mine.length >= voiceLimit()) return needPro(`Pro can save up to ${voiceLimit()} voices. Unlimited saves as many as you like.`, "unlimited");
+  if (!isPaid()) return needPaid("Importing voices is part of every paid plan.");
   try {
     const d = JSON.parse(await f.text());
     const ids = new Set(ORIGINALS.map(o => o[0]));
@@ -1036,12 +1101,15 @@ $("importFile").addEventListener("change", async e => {
 
 /* ---------- Start ---------- */
 function renderAll() {
-  renderPro();
+  renderPlan();
   renderSelected();
   renderGrid();
   renderPicker();
-  updateMeta();
+  renderCredits();
 }
 if (!voiceAllowed(voiceById(state.voice))) state.voice = "af_heart";
 updateCreator();
 renderAll();
+refreshBalance();
+// Pick up credits spent in another tab when the person comes back
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !busy) refreshBalance(); });
