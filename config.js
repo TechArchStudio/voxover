@@ -15,11 +15,11 @@ export const CONFIG = {
   freeCreditsPerNetwork: 5000,
 
   plans: [
-    { id: "starter",  name: "Starter",  price: "$4.99", cents: 499,   credits: 10000 },
-    { id: "creator",  name: "Creator",  price: "$9.99", cents: 999,   credits: 30000, popular: true },
-    { id: "pro",      name: "Pro",      price: "$25",   cents: 2500,  credits: 100000 },
-    { id: "studio",   name: "Studio",   price: "$89",   cents: 8900,  credits: 500000 },
-    { id: "business", name: "Business", price: "$159",  cents: 15900, credits: 1000000 }
+    { id: "starter",  name: "Starter",  price: "$4.90", cents: 490,   credits: 10000 },
+    { id: "creator",  name: "Creator",  price: "$9.90", cents: 990,   credits: 30000, popular: true },
+    { id: "pro",      name: "Pro",      price: "$25.90",  cents: 2590,  credits: 100000 },
+    { id: "studio",   name: "Studio",   price: "$89.90",  cents: 8990,  credits: 500000 },
+    { id: "business", name: "Business", price: "$159.90", cents: 15990, credits: 1000000 }
   ],
 
   // How many browsers one license key can activate

@@ -13,7 +13,7 @@ Live: https://voice-studio.slhxbl.workers.dev/
 
 ## Credits
 
-1 credit = 1 character of script. Everyone gets 1,000 free credits every month (per browser, and at most 5,000 per internet connection). Paid monthly plans: Starter $4.99 / 10,000, Creator $9.99 / 30,000, Pro $25 / 100,000, Studio $89 / 500,000, Business $159 / 1,000,000. Balances reset on the 1st of each month (UTC).
+1 credit = 1 character of script. Everyone gets 1,000 free credits every month (per browser, and at most 5,000 per internet connection). Paid monthly plans: Starter $4.90 / 10,000, Creator $9.90 / 30,000, Pro $25.90 / 100,000, Studio $89.90 / 500,000, Business $159.90 / 1,000,000. Balances reset on the 1st of each month (UTC).
 
 Setup:
 
