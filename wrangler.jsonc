@@ -9,8 +9,5 @@
     "directory": "./",
     "binding": "ASSETS"
   },
-  "kv_namespaces": [
-    { "binding": "CREDITS" }
-  ],
   "observability": { "enabled": true }
 }
