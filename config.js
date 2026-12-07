@@ -25,5 +25,8 @@ export const CONFIG = {
   // How many browsers one license key can activate
   maxDevices: 3,
   // Leave empty when the site and the credit server are on the same address
-  apiBase: ""
+  apiBase: "",
+  // The credit server used when the page is opened from GitHub Pages (which can't run it).
+  // If it can't be reached either, free credits are counted in the visitor's browser instead.
+  creditServer: "https://voxover.slhxbl.workers.dev"
 };

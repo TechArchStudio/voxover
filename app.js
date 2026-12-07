@@ -329,15 +329,39 @@ function saveLic() {
   try { lic ? localStorage.setItem(LIC_KEY, JSON.stringify(lic)) : localStorage.removeItem(LIC_KEY); } catch (e) { /* storage unavailable */ }
 }
 
+// GitHub Pages can't run the credit server, so pages opened there talk to the Worker instead
+const API_BASE = CONFIG.apiBase || (/\.github\.io$/i.test(location.hostname) ? (CONFIG.creditServer || "") : "");
+// When no credit server can be reached (e.g. it is blocked on the visitor's network),
+// free credits are counted in this browser so the free plan keeps working.
+let localMode = false;
+const LOCAL_KEY = "voiceStudio.localCredits";
+function localUsage() {
+  const period = new Date().toISOString().slice(0, 7);
+  let u = null;
+  try { u = JSON.parse(localStorage.getItem(LOCAL_KEY) || "null"); } catch (e) { u = null; }
+  return u && u.period === period && Number.isFinite(u.used) ? u : { period, used: 0 };
+}
+function localBalance() {
+  const u = localUsage(), d = new Date();
+  return { ok: true, local: true, plan: "free", planName: "Free", limit: CONFIG.freeCredits, used: u.used,
+    left: Math.max(0, CONFIG.freeCredits - u.used), resetsAt: new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString() };
+}
+function localAdd(n) {
+  const u = localUsage();
+  u.used = Math.max(0, u.used + n);
+  try { localStorage.setItem(LOCAL_KEY, JSON.stringify(u)); } catch (e) { /* storage unavailable */ }
+}
+const noServer = d => !!(d && d.noServer);
+
 async function api(path, body = {}) {
   const payload = { device, ...(lic && lic.key ? { key: lic.key } : {}), ...body };
   let r;
   try {
-    r = await fetch(`${CONFIG.apiBase || ""}/api/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+    r = await fetch(`${API_BASE}/api/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
   } catch (e) {
     const err = new Error("Could not reach the credit server. Check your connection and try again."); err.offline = true; throw err;
   }
-  const d = await r.json().catch(() => ({ ok: false, error: r.status === 404 || r.status === 405 ? "Credits are not available on this address. Open Voxover from its main address." : "The credit server had a problem. Try again." }));
+  const d = await r.json().catch(() => ({ ok: false, noServer: true, error: "The credit server could not be reached from this address." }));
   d.status = r.status;
   // The license was removed or the subscription ended: fall back to the free plan in this browser
   if ((d.license === "inactive" || d.license === "ended") && lic) {
@@ -346,20 +370,28 @@ async function api(path, body = {}) {
   }
   return d;
 }
+function goLocal() {
+  localMode = true;
+  bal = localBalance(); balError = "";
+}
 async function refreshBalance() {
   try {
     let d = await api("balance");
     if (!d.ok && d.license) d = await api("balance");
-    if (d.ok) { bal = d; balError = ""; if (lic && d.plan !== "free" && lic.plan !== d.plan) { lic.plan = d.plan; saveLic(); renderPlan(); } }
+    if (d.ok) { localMode = false; bal = d; balError = ""; if (lic && d.plan !== "free" && lic.plan !== d.plan) { lic.plan = d.plan; saveLic(); renderPlan(); } }
+    else if (noServer(d) && !isPaid()) goLocal();
     else balError = d.error;
-  } catch (e) { balError = e.message; }
+  } catch (e) {
+    if (!isPaid()) goLocal(); else balError = e.message;
+  }
   renderCredits();
 }
 function renderCredits() {
   const pill = $("credits");
   if (bal) {
     pill.textContent = `${fmtN(bal.left)} credits`;
-    pill.title = `${fmtN(bal.left)} of ${fmtN(bal.limit)} credits left this month (${planName()} plan). Resets on ${resetDate()}.`;
+    pill.title = `${fmtN(bal.left)} of ${fmtN(bal.limit)} credits left this month (${planName()} plan). Resets on ${resetDate()}.` +
+      (bal.local ? " Counted in this browser because the credit server can't be reached." : "");
     pill.classList.toggle("low", bal.left < Math.min(200, bal.limit * 0.1));
   } else {
     pill.textContent = balError ? "Credits offline" : "Credits…";
@@ -389,10 +421,19 @@ $("upGo").addEventListener("click", () => upsell.close());
 upsell.addEventListener("click", e => { if (e.target === upsell) upsell.close(); });
 
 // Takes credits before a voiceover is made; returns a spend ID (refund it if generation fails) or null
+function spendLocal(n) {
+  goLocal();
+  if (n > bal.left) { renderCredits(); needCredits(n); return null; }
+  localAdd(n);
+  bal = localBalance(); renderCredits();
+  return "local:" + n;
+}
 async function spendCredits(n) {
+  if (localMode && !isPaid()) return spendLocal(n);
   let d;
   try { d = await api("spend", { credits: n }); }
-  catch (e) { setProg(0, e.message); return null; }
+  catch (e) { if (!isPaid()) return spendLocal(n); setProg(0, e.message); return null; }
+  if (noServer(d) && !isPaid()) return spendLocal(n);
   if (!d.ok && d.license) {
     try { d = await api("spend", { credits: n }); } catch (e) { setProg(0, e.message); return null; }
   }
@@ -402,6 +443,7 @@ async function spendCredits(n) {
   return null;
 }
 function refundCredits(id) {
+  if (id && id.startsWith("local:")) { localAdd(-Number(id.slice(6))); bal = localBalance(); renderCredits(); return; }
   if (id) api("refund", { spendId: id }).then(refreshBalance, refreshBalance);
 }
 
@@ -459,6 +501,7 @@ $("licGo").addEventListener("click", async () => {
   $("licMsg").textContent = "Checking your license…";
   try {
     const d = await api("activate", { key });
+    if (noServer(d)) { $("licMsg").textContent = `Plans can't be activated from this address. Open Voxover at ${CONFIG.creditServer || "its main address"} to activate your plan.`; return; }
     if (!d.ok) { $("licMsg").textContent = d.error; return; }
     lic = { key, plan: d.plan }; saveLic();
     bal = d; balError = "";
